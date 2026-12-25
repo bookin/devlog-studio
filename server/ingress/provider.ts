@@ -4,7 +4,7 @@ import type { ProjectSettings } from "../../shared/projects.js";
 export interface DateRange { from: string; to?: string }
 export interface SourceCandidate { connector: ActivitySource["connector"] | "git"; label: string; detail: string; found: number; repo?: string; baseUrl?: string; tokenSet?: boolean }
 /** What a log's reader remembers between runs. */
-export interface FileCursor { size: number; mtimeMs: number; offset: number; skip?: boolean; sourceId?: string; title?: string; branch?: string; repo?: string }
+export interface FileCursor { size: number; mtimeMs: number; offset: number; skip?: boolean; sourceId?: string; title?: string; branch?: string; repo?: string; byWork?: boolean }
 export type CollectEvent = { record: ActivityRecord } | { cursor: unknown } | { unsupported: string } | { skippedLines: number };
 
 /** Finds sources of activity and reads records from them. Repeating a read is safe, because a record's ID is stable. */

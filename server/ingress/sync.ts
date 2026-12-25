@@ -94,8 +94,8 @@ async function refreshLinks(pid: string) {
 }
 
 export interface SyncResult { records: number; links: number; unsupported: string[]; skippedLines: number; errors: string[] }
-/** Raised when digests gain a field, so that logs are read again. */
-const CURSOR_VERSION = 6;
+/** Raised when digests gain a field or more logs belong to a project, so that logs are read again. */
+const CURSOR_VERSION = 7;
 
 /** Syncs of one project, as the tail of a queue, so two syncs never read a source or advance a cursor at once. */
 const syncQueues = new Map<string, Promise<unknown>>();

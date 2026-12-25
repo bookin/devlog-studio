@@ -313,6 +313,53 @@ test("a session that edits mostly elsewhere starts excluded, and a tool's scratc
   assert.equal(looksLikeOtherWork({ files: [] }), false, "a session without edits can't be told apart");
 });
 
+test("a session outside the sources joins the project that its files and commands are in", async () => {
+  const root = home("elsewhere");
+  const shared = path.join(os.homedir(), "shared-workspace"), API = path.join(os.homedir(), "projects", "api");
+  const two = [...sources, { id: "s2", label: "API", roots: [API] }];
+  const session = (name: string, ...rows: Array<Record<string, unknown>>) => write(path.join(root, ".claude", "projects", "e", `${name}.jsonl`), lines(rows.map((r) => ({ ...r, cwd: shared, gitBranch: "shared-branch" }))));
+  const runs = (id: string, command: string) => [claudeTool(at(10, 1), id, "Bash", { command }), claudeResult(at(10, 2), id, "")];
+  const edit = (id: string, file: string) => claudeTool(at(10, 3), id, "Edit", { file_path: file });
+  session("edits", claudeUser(at(10), "Edits"), edit("t1", path.join(API, "a.ts")), edit("t2", path.join(API, "b.ts")), edit("t3", path.join(SOURCE, "c.ts")));
+  session("commands", claudeUser(at(10), "Commands"), ...runs("t1", `cd ${API} && ls`), ...runs("t2", `git -C "${API}" status`), ...runs("t3", "cat ~/projects/api/x.ts"));
+  session("neighbor", claudeUser(at(10), "Neighbor"), ...["t1", "t2", "t3"].map((id) => runs(id, `cd ${API}-old && ls`)).flat());
+  session("few", claudeUser(at(10), "Few"), edit("t1", path.join(API, "a.ts")), edit("t2", path.join(API, "b.ts")));
+  session("mostly-other", claudeUser(at(10), "Other"), ...["t1", "t2", "t3"].map((id) => edit(id, path.join(API, `${id}.ts`))), ...Array.from({ length: 7 }, (_, i) => edit(`o${i}`, path.join(shared, `${i}.ts`))));
+  session("talk", claudeUser(at(10), `Compare ${API} with ${API} and ${API}`));
+  const { records, cursor } = await collect(collectSessions("claude-sessions", two, { root }));
+  assert.deepEqual(records.map((r) => digest(r).prompts[0]).sort(), ["Commands", "Edits"]);
+  const edits = records.find((r) => digest(r).prompts[0] === "Edits")!;
+  assert.equal(edits.sourceId, "s2", "the source with the most work");
+  assert.deepEqual(digest(edits).files, ["a.ts", "b.ts", "c.ts"], "a file in another source of the project is the project's work");
+  assert.equal(edits.refs.branch, undefined, "the branch of the session's own folder isn't the project's");
+  const grown = path.join(root, ".claude", "projects", "e", "edits.jsonl");
+  fs.appendFileSync(grown, lines([{ ...claudeUser(at(11), "More"), cwd: shared, gitBranch: "shared-branch" }]));
+  fs.appendFileSync(path.join(root, ".claude", "projects", "e", "few.jsonl"), lines([{ ...edit("t3", path.join(API, "c.ts")), cwd: shared }]));
+  const later = await collect(collectSessions("claude-sessions", two, { root, cursor }));
+  assert.deepEqual(later.records.map((r) => digest(r).prompts[0]).sort(), ["Few", "More"], "a log joins once it has enough work");
+  assert.equal(later.records.find((r) => digest(r).prompts[0] === "More")!.refs.branch, undefined);
+});
+
+test("a Codex session outside the sources joins by its work, and a subagent's work counts with its session", async () => {
+  const root = home("elsewhere-tools");
+  const shared = path.join(os.homedir(), "shared-workspace");
+  const id = "01a1a7b1-a773-7100-8c42-98ecfb4d6985";
+  write(path.join(root, ".codex", "sessions", "2026", "11", "03", `rollout-2026-11-03T10-00-00-${id}.jsonl`), lines([
+    { type: "session_meta", timestamp: at(10), payload: { id, cwd: shared, git: { branch: "x", repository_url: "git@example.com:me/shared.git" } } },
+    { type: "event_msg", timestamp: at(10, 1), payload: { type: "user_message", message: "Build the shop" } },
+    { type: "event_msg", timestamp: at(10, 2), payload: { type: "patch_apply_end", changes: Object.fromEntries(["a.ts", "b.ts", "c.ts"].map((f) => [path.join(SOURCE, f), {}])) } },
+  ]));
+  const codex = (await collect(collectSessions("codex-sessions", sources, { root }))).records;
+  assert.equal(codex.length, 1);
+  assert.equal(codex[0].refs.repo, undefined);
+  const logs = path.join(root, ".claude", "projects", "e");
+  write(path.join(logs, "p1.jsonl"), lines([{ ...claudeUser(at(10), "Parent"), cwd: shared }]));
+  write(path.join(logs, "p1", "subagents", "agent-1.jsonl"), lines(["a", "b", "c"].map((f) => ({ ...claudeTool(at(10, 1), f, "Edit", { file_path: path.join(SOURCE, `${f}.ts`) }), cwd: shared }))));
+  const claude = (await collect(collectSessions("claude-sessions", sources, { root }))).records;
+  assert.equal(claude.length, 2);
+  assert.ok(claude.some((r) => digest(r).prompts.includes("Parent")));
+});
+
 test("a session's title is its own title or its first request", () => {
   assert.equal(sessionTitleOf({ tool: "claude", sessionTitle: "Named", prompts: ["First"] }), "Named");
   assert.equal(sessionTitleOf({ tool: "codex", prompts: ["First"] }), "First");

@@ -32,6 +32,9 @@ const QUOTED_LINE = /^[ \t]*>.*$/gm;
 const ATTACHED_FILES = /^# Files (?:mentioned|pasted)\b[\s\S]*?(?:^## My request[^\n]*:[ \t]*\n?|$(?![\s\S]))/m;
 const COMMIT_OUTPUT = /\[[^\]\n]*\s([0-9a-f]{7,40})\]\s/g;
 const AGENT_RUN_START = "You help a solo developer turn daily progress on";
+/** A log from a folder outside the sources joins a project only with this much work in them, because its folder says nothing. */
+const MIN_WORK = 3;
+const MIN_WORK_SHARE = 1 / 3;
 const TOOL_FOLDERS = [os.tmpdir(), path.join(os.homedir(), ".claude"), path.join(os.homedir(), ".codex")];
 
 /**
@@ -120,6 +123,10 @@ export interface LoggedImage {
 const cleanPrompt = (text: string) => text.replace(/&#x20;/g, " ").replace(/<pasted_content[\s\S]*?<\/pasted_content[^>]*>/g, "[pasted]").replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(ATTACHED_FILES, "").replace(QUOTED_LINE, "").trim();
 const sourceFor = (sources: SessionSource[], cwd: string) => sources.find((s) => s.roots.some((r) => inside(r, cwd)));
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Finds a folder in a shell line, but not another folder whose name only starts the same. */
+const folderPattern = (folder: string) => new RegExp(`${escaped(norm(folder))}(?![\\w.-])`, "g");
+
 /** One day of a session while its log is read. */
 interface DayBuilder {
   digest: SessionDigest;
@@ -129,6 +136,8 @@ interface DayBuilder {
 class SessionReader {
   days = new Map<string, DayBuilder>();
   source?: SessionSource;
+  /** The session runs outside the project's sources, and its work placed it. Its folder's branch and repository say nothing then. */
+  byWork = false;
   cwd?: string;
   branch?: string;
   repo?: string;
@@ -143,7 +152,7 @@ class SessionReader {
   lines = 0;
   recognized = 0;
   skipped = 0;
-  constructor(readonly tool: SessionDigest["tool"], public sessionId: string, readonly terms: string[]) {}
+  constructor(readonly tool: SessionDigest["tool"], public sessionId: string, readonly terms: string[], readonly sources: SessionSource[] = []) {}
 
   day(at: string): DayBuilder {
     const date = localDate(at);
@@ -182,7 +191,7 @@ class SessionReader {
   }
   file(at: string, file: string) {
     if (!this.source || !path.isAbsolute(file)) { if (this.source && file) this.addFile(at, file); return; }
-    const root = this.source.roots.find((r) => inside(r, file));
+    const root = [this.source, ...this.sources].flatMap((s) => s.roots).find((r) => inside(r, file));
     if (root) { this.addFile(at, path.relative(root, file).replace(/\\/g, "/")); return; }
     // A file outside the project's sources belongs to other work, so its path stays out. A tool's own scratch files say nothing.
     if (TOOL_FOLDERS.some((folder) => inside(folder, file))) return;
@@ -225,7 +234,7 @@ function records(reader: SessionReader, connector: string): ActivityRecord[] {
       date,
       title: shorten(sessionTitleOf(digest), 90),
       summary: "",
-      refs: { repo: reader.repo, branch: reader.branch, commits: digest.commits, files: digest.files, urls: [], issues: [] },
+      refs: { repo: reader.byWork ? undefined : reader.repo, branch: reader.byWork ? undefined : reader.branch, commits: digest.commits, files: digest.files, urls: [], issues: [] },
       visibility: looksLikeOtherWork(digest) ? ("excluded" as const) : ("private" as const),
       contentHash: "",
       detail: digest,
@@ -326,6 +335,70 @@ function readCodexLine(r: SessionReader, o: Record<string, any>) {
 
 // ---------- Connectors ----------
 
+/** Counts where a session works: the files it edits, and the folders its shell commands name. */
+class WorkTally extends SessionReader {
+  own = new Map<string, number>();
+  other = 0;
+  private readonly home = norm(os.homedir());
+  private readonly patterns = this.sources.map((s) => ({ id: s.id, folders: s.roots.map(folderPattern) }));
+  private readonly toolFolders = TOOL_FOLDERS.map(folderPattern);
+  private readonly homePath = new RegExp(`${escaped(this.home)}/[\\w.-]`);
+  private add(id: string) { this.own.set(id, (this.own.get(id) ?? 0) + 1); }
+  override file(_at: string, file: string) {
+    if (!path.isAbsolute(file)) return;
+    const source = sourceFor(this.sources, file);
+    if (source) this.add(source.id);
+    else if (!TOOL_FOLDERS.some((folder) => inside(folder, file))) this.other++;
+  }
+  override command(_at: string, command: string) {
+    let rest = norm(command).replace(/(^|[\s"'=])~(?=\/)/g, (_m, before: string) => before + this.home);
+    for (const { id, folders } of this.patterns) {
+      const without = folders.reduce((text, folder) => text.replace(folder, ""), rest);
+      if (without !== rest) this.add(id);
+      rest = without;
+    }
+    if (this.homePath.test(this.toolFolders.reduce((text, folder) => text.replace(folder, ""), rest))) this.other++;
+  }
+  override image() {}
+  override prompt() {}
+}
+
+interface Work { own: Array<[string, number]>; other: number }
+/** What each log worked on, so that an unchanged log is read once for the same sources. */
+const logWork = new Map<string, { key: string; work: Work }>();
+
+async function workIn(f: LogFile, tool: SessionDigest["tool"], sources: SessionSource[]): Promise<Work> {
+  const key = JSON.stringify([f.mtimeMs, f.size, sources.map((s) => [s.id, s.roots])]);
+  const known = logWork.get(f.file);
+  if (known?.key === key) return known.work;
+  const tally = new WorkTally(tool, f.sessionId, [], sources);
+  for await (const { line } of readLines(f.file)) {
+    if (!line) continue;
+    try {
+      const o = JSON.parse(line.toString("utf8"));
+      if (tool === "claude") readClaudeLine(tally, o); else readCodexLine(tally, o);
+    } catch { continue; }
+  }
+  const work = { own: [...tally.own], other: tally.other };
+  logWork.set(f.file, { key, work });
+  return work;
+}
+
+/** The source that a session works in most, when it runs outside all of them. A session's subagents count with it. */
+async function sourceByWork(logs: LogFile[], tool: SessionDigest["tool"], sources: SessionSource[]): Promise<SessionSource | undefined> {
+  const own = new Map<string, number>();
+  let other = 0;
+  for (const f of logs) {
+    const work = await workIn(f, tool, sources);
+    for (const [id, n] of work.own) own.set(id, (own.get(id) ?? 0) + n);
+    other += work.other;
+  }
+  const total = [...own.values()].reduce((a, b) => a + b, 0);
+  if (total < MIN_WORK || total / (total + other) < MIN_WORK_SHARE) return undefined;
+  const [most] = [...own].sort((a, b) => b[1] - a[1])[0];
+  return sources.find((s) => s.id === most);
+}
+
 interface LogFile { file: string; sessionId: string; connectorFile: string; mtimeMs: number; size: number }
 
 async function walk(dir: string, match: (name: string) => boolean, out: string[] = []): Promise<string[]> {
@@ -378,11 +451,11 @@ export async function* collectSessions(
     if (seen?.skip && seen.mtimeMs === f.mtimeMs) continue;
     if (seen && seen.size === f.size && seen.mtimeMs === f.mtimeMs) continue;
     if (f.mtimeMs < fromMs) continue;
-    const reader = new SessionReader(tool, f.sessionId, options.terms ?? []);
+    const reader = new SessionReader(tool, f.sessionId, options.terms ?? [], sources);
     reader.keepImages = !!options.onImage;
     const start = seen && !f.file.endsWith(".zst") && !seen.skip && f.size > seen.size ? seen.offset : 0;
     // Resuming a log: its project is already known, and its first prompt was already seen.
-    if (start) { reader.source = sources.find((s) => s.id === seen!.sourceId); reader.firstPromptSeen = true; reader.title = seen!.title; reader.branch = seen!.branch; reader.repo = seen!.repo; }
+    if (start) { reader.source = sources.find((s) => s.id === seen!.sourceId); reader.firstPromptSeen = true; reader.title = seen!.title; reader.branch = seen!.branch; reader.repo = seen!.repo; reader.byWork = !!seen!.byWork; }
     let offset = start;
     let skip = false;
     const isSubagent = tool === "claude" && f.file.includes(`${path.sep}subagents${path.sep}`);
@@ -393,20 +466,24 @@ export async function* collectSessions(
       if (!line) { reader.skipped++; continue; }
       let o: Record<string, any>;
       try { o = JSON.parse(line.toString("utf8")); } catch { reader.skipped++; continue; }
-      // The working directory decides: a log of other work is closed right here.
-      const placed = () => {
+      // The working directory decides, or else the session's work: a log of other work is closed right here.
+      const placed = async () => {
         if (reader.source) return true;
         const cwd = reader.cwd ?? knownCwd.get(f.sessionId);
         if (!cwd) return true;
         knownCwd.set(f.sessionId, cwd);
         reader.source = sourceFor(sources, cwd);
+        if (!reader.source) {
+          reader.source = await sourceByWork(files.filter((other) => other.sessionId === f.sessionId), tool, sources);
+          reader.byWork = !!reader.source;
+        }
         return !!reader.source;
       };
       // A Claude line carries its own directory, and cleaning that line's text needs the source's roots.
       if (tool === "claude" && typeof o.cwd === "string") reader.cwd ??= o.cwd;
-      if (!placed()) { skip = true; break; }
+      if (!reader.source && !(await placed())) { skip = true; break; }
       if (tool === "claude") readClaudeLine(reader, o); else readCodexLine(reader, o);
-      if (!placed()) { skip = true; break; }
+      if (!reader.source && !(await placed())) { skip = true; break; }
       if (reader.agentRun) { skip = true; break; }
     }
     if (skip || !reader.source) {
@@ -428,7 +505,7 @@ export async function* collectSessions(
         await options.onImage({ ...image, date, tool, sessionId: reader.sessionId, recordId: `${connector}:${reader.sessionId}:${date}`, sourceId: reader.source.id, sessionTitle, otherWork: otherWork.has(date) });
       }
     }
-    cursor[f.file] = { size: f.size, mtimeMs: f.mtimeMs, offset, sourceId: reader.source.id, title: reader.title, branch: reader.branch, repo: reader.repo };
+    cursor[f.file] = { size: f.size, mtimeMs: f.mtimeMs, offset, sourceId: reader.source.id, title: reader.title, branch: reader.branch, repo: reader.repo, byWork: reader.byWork || undefined };
   }
   yield { cursor };
 }
@@ -473,7 +550,7 @@ export async function readSessionImages(connector: "claude-sessions" | "codex-se
   return next;
 }
 
-/** Counts a project's sessions for a tool, reading only each log's start. */
+/** Counts a project's sessions for a tool. A log from inside the sources needs only its start; another is read once for its work. */
 async function discoverSessions(connector: "claude-sessions" | "codex-sessions", project: Parameters<typeof sessionSources>[0], root = os.homedir()): Promise<SourceCandidate[]> {
   const sources = await sessionSources(project);
   const files = connector === "claude-sessions" ? await claudeFiles(root) : await codexFiles(root);
@@ -482,7 +559,8 @@ async function discoverSessions(connector: "claude-sessions" | "codex-sessions",
   let newest = 0;
   for (const f of files) {
     const head = await logHead(f, tool);
-    if (head.cwd && !head.agentRun && sourceFor(sources, head.cwd)) { sessions.add(f.sessionId); newest = Math.max(newest, f.mtimeMs); }
+    if (!head.cwd || head.agentRun || sessions.has(f.sessionId)) continue;
+    if (sourceFor(sources, head.cwd) || await sourceByWork(files.filter((other) => other.sessionId === f.sessionId), tool, sources).catch(() => undefined)) { sessions.add(f.sessionId); newest = Math.max(newest, f.mtimeMs); }
   }
   return [{ connector, label: connector === "claude-sessions" ? "Claude Code sessions" : "Codex sessions", detail: sessions.size ? `${sessions.size} session(s) in this project's sources, the latest from ${new Date(newest).toLocaleDateString()}` : "No sessions found in this project's sources", found: sessions.size }];
 }
