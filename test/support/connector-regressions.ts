@@ -627,13 +627,13 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.match(stderr, /signed out/);
   });
 
-  await t.test("topic prompts ask for the earlier state, and only the agent's own proposals weigh the story's size", async () => {
+  await t.test("topic prompts ask for the earlier state, and only the agent's own proposals are sized for one post", async () => {
     await inProject(async () => {
       const own = [discoveryPrompt("e.json", []), backfillPrompt("e.json", "2026-01-01", "2026-01-07", []), sessionReviewPrompt("e.json", "2026-01-01", "2026-01-07", [])];
       const asked = storyDraftPrompt("e.json", "2026-01-01", "2026-01-07", "The shop", false);
       for (const prompt of [...own, asked]) assert.match(prompt, /check what was there before its first commit/);
-      for (const prompt of own) assert.match(prompt, /Weigh each story against the whole project/);
-      assert.doesNotMatch(asked, /Weigh each story against the whole project/);
+      for (const prompt of own) assert.match(prompt, /One finished piece of work/);
+      assert.doesNotMatch(asked, /One finished piece of work/);
     });
   });
 

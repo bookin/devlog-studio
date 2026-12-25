@@ -17,7 +17,13 @@ ${promptGuidance(getProject().settings)}`;
 const MATERIALS_RULE = `Materials are screenshots and videos the developer uploaded, each with a date and an annotation in the developer's own words. They can show experiments, abandoned approaches and states the repository no longer contains. Look at the preview images. Treat annotations like notes: weight them highly, and never contradict them. A material group is a set the developer marked as belonging together, such as a series of drafts or iterations: tell its story as one beat, and show it together, normally as one "stack" slide with the members in the listed order.`;
 
 /** For proposals the agent chooses itself. When the developer describes the story, they choose its size. */
-const STORY_SIZE_RULE = `- Weigh each story against the whole project: git log shows how old it is and what it was before. When several changes serve one larger step, such as a new product, audience or capability, propose that step as a story of its own, and a part of it only when the part stands alone.`;
+const STORY_SIZE_RULE = `What one suggestion covers:
+- One finished piece of work that the developer could tell about in one ordinary social post: something that now works, or a problem that is now solved. Say it to yourself as "I made …" or "I solved …" with one thing after it. If that takes a list of several things, they are several suggestions.
+- It can take an hour or many days. Join all its commits, also when other work lies between them, and date it by the day it was finished. When it began before this evidence, read the earlier commits in git log and describe the whole work.
+- Corrections, follow-up fixes and polish belong to the work they correct, also when they came days later. Never suggest them on their own. A fix is a suggestion only when the problem itself is worth telling: people ran into it, or finding the cause taught something.
+- Leave out work that is clearly still in progress. It gets its suggestion when it is finished.
+- Don't sum up a period, a release or the whole project in one suggestion.
+- An existing topic counts as a repeat only when it is about the same piece of work. A broader topic that covers several works, or mentions this one in passing, is no reason to leave it out.`;
 
 const SUGGESTION_RULES = (existingTitles: string[]) => `Task: propose notable, video-worthy changes.
 - Group related commits, edits, notes and materials into one suggestion; one suggestion is one story a viewer can follow in under a minute.
@@ -26,7 +32,7 @@ const SUGGESTION_RULES = (existingTitles: string[]) => `Task: propose notable, v
 - The evidence is a slice of the project's history. Before you describe a change, check what was there before its first commit: git log for the paths, git show <commit>^:<path>. Say how the earlier state really was and how long it lasted. A rough draft from days earlier is a draft, not how the product used to be.
 - A flaw that the same stretch of work introduced and fixed is a step on the way. Never present it as an old problem that is now solved.
 - Every claim about the earlier state needs support in the code, commits, notes, materials or the developer's own words. Don't sharpen it for the hook.
-- appeal: 1–5, how much this would matter to an outside viewer: what it changes for users or the project first, how well it shows on screen second. A polish step of a larger story gets at most 3.
+- appeal: 1–5, how much this would matter to an outside viewer: what it changes for users or the project first, how well it shows on screen second.
 - recommendedFormat: "short" for one visual idea, "long" for something that needs explanation, "either" otherwise.
 - hook: the first spoken sentence of a short; concrete and curious, no clickbait.
 - suggestedShots: concrete visuals that would show the change (a before/after, an uploaded material, or the kinds of shot named above).
