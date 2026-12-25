@@ -1,3 +1,4 @@
+import { SOCIAL_LANGUAGES } from "../shared/social.js";
 import type { CaptureTarget } from "../shared/projects.js";
 import { getProject } from "./projects.js";
 import fs from "node:fs";
@@ -233,6 +234,12 @@ export const ARTICLE_SCHEMA = {
   },
 };
 export const ARTICLE_REVIEW_SCHEMA = { type: "object", additionalProperties: false, required: ["body", "changes"], properties: { body: { type: "string" }, changes: { type: "array", items: { type: "string" } } } };
+const texts = { type: "array", items: { type: "string" } };
+const strictObject = (properties: Record<string, object>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
+const CHAIN_TEXT = strictObject({ single: { type: "string" }, chain: texts });
+const SOCIAL_SET = strictObject({ threads: CHAIN_TEXT, x: CHAIN_TEXT, telegram: { type: "string" }, instagram: strictObject({ caption: { type: "string" }, slides: texts }) });
+export const SOCIAL_TEXTS_SCHEMA = strictObject(Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])));
+export const SHORTER_TEXTS_SCHEMA = strictObject({ texts: { type: "array", items: strictObject({ id: { type: "string" }, text: { type: "string" } }) } });
 export const SOCIAL_TEXT_SCHEMA = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
 
 const COHOST_EDIT = {

@@ -1,3 +1,4 @@
+import { normalizeSocial } from "../shared/social.js";
 import crypto from "node:crypto";
 import type { StoryRequest } from "../shared/types.js";
 import { videoOutput } from "./outputs/index.js";
@@ -46,6 +47,7 @@ import {
   checkCoHostLines,
   writeArticle,
   writeSocialText,
+  writeSocialTexts,
   runBackfill,
   runDiscovery,
   revertPost,
@@ -480,6 +482,15 @@ projectApi.get(
     };
   }),
 );
+// ---------- social texts ----------
+projectApi.post("/posts/:id/social/write", epJob("socialTexts", (req, log) => {
+  const chains = req.body?.chains;
+  return writeSocialTexts(param(req, "id"), chains === "always" || chains === "never" ? chains : "auto", log, agentOf(req));
+}));
+projectApi.put("/posts/:id/social", h(async (req) => updatePost(projectId(), param(req, "id"), (p) => {
+  if (!p.social) throw bad("Write the texts first");
+  p.social = { ...p.social, texts: normalizeSocial(req.body?.texts) };
+})));
 // ---------- article and publishing ----------
 projectApi.post("/posts/:id/article/write", epJob("article", (req, log) => writeArticle(param(req, "id"), log, agentOf(req))));
 projectApi.put("/posts/:id/article", h(async (req) => updatePost(projectId(), param(req, "id"), (p) => {

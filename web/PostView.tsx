@@ -3,6 +3,7 @@ import { CaptureTargetsContext } from "./project-context";
 import { outputStage } from "../shared/outputs";
 import { spokenTurns } from "../shared/turns";
 import { ArticleStep, PublishStep } from "./PublishViews";
+import { SocialStep } from "./SocialStep";
 import { CoHostContext, CoHostPanel, PresentationChoice, TurnsEditor, useCoHost } from "./CoHostScript";
 import type { PublicConnection } from "../shared/projects";
 import React, { useCallback, useContext, useEffect, useState } from "react";
@@ -44,7 +45,7 @@ function sceneCentre(position: [number, number, number], pivot?: [number, number
   return object ? `centre on ${object}, ${distance} m ahead` : `nothing in the middle of the view; centre ${distance} m ahead`;
 }
 const MOTION_HELP = Object.fromEntries(MOTIONS.map((m) => [m.type, m.help])) as Record<MotionType, string>;
-const STEPS = ["Questions", "Script & shots", "Preview", "Narration", "Final", "Article", "Publish"] as const;
+const STEPS = ["Questions", "Script & shots", "Preview", "Narration", "Final", "Article", "Social", "Publish"] as const;
 type Step = (typeof STEPS)[number];
 
 export function PostView({ id, materials, suggestions, onChange }: { id: string; materials: Material[]; suggestions: Suggestion[]; onChange: () => void }) {
@@ -118,7 +119,7 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
           size="sm"
           title="Delete this post and return its suggestions to the approved list"
           onClick={async () => {
-            const lost = [ep.questions.length ? "questions and answers" : "", Object.keys(ep.scripts).length ? "scripts" : "", Object.values(ep.renders).some((r) => r?.draft || r?.final) ? "captures and renders" : ""].filter(Boolean);
+            const lost = [ep.questions.length ? "questions and answers" : "", Object.keys(ep.scripts).length ? "scripts" : "", Object.values(ep.renders).some((r) => r?.draft || r?.final) ? "captures and renders" : "", ep.social ? "social texts" : ""].filter(Boolean);
             if (!confirm(`Turn "${ep.title}" back into suggestions?
 
 The post is deleted${lost.length ? `, with its ${lost.join(", ")}` : ""}. Its suggestions return to the approved list. Final videos in the output folder stay.`)) return;
@@ -137,7 +138,7 @@ The post is deleted${lost.length ? `, with its ${lost.join(", ")}` : ""}. Its su
       </div>
       <div className="steps">
         <SegTabs variant="line" value={step} onChange={setStep} items={STEPS.map((s, i) => ({ value: s, label: `${i + 1}. ${s}` }))} />
-        {step !== "Questions" && step !== "Article" && step !== "Publish" ? (
+        {step !== "Questions" && step !== "Article" && step !== "Social" && step !== "Publish" ? (
           <div className="right row">
             <span className="muted small">Format</span>
             <SegTabs value={format} onChange={setFormat} items={ep.outputs.filter((f): f is Format => f !== "article").map((f) => ({ value: f, label: FORMAT_LABEL[f] }))} />
@@ -152,6 +153,7 @@ The post is deleted${lost.length ? `, with its ${lost.join(", ")}` : ""}. Its su
       {step === "Narration" ? <NarrationStep ep={ep} format={format} run={run} busy={jobs.running} /> : null}
       {step === "Final" ? <FinalStep ep={ep} format={format} run={run} busy={jobs.running} reload={load} /> : null}
       {step === "Article" ? <ArticleStep ep={ep} run={run} busy={jobs.running} reload={load} /> : null}
+      {step === "Social" ? <SocialStep ep={ep} run={run} busy={jobs.running} reload={load} /> : null}
       {step === "Publish" ? <PublishStep ep={ep} run={run} busy={jobs.running} /> : null}
     </div>
   );

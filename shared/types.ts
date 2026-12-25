@@ -1,3 +1,4 @@
+import type { SocialTexts } from "./social.js";
 import type { OutputId, ArticleDraft } from "./outputs.js";
 import type { Framing } from "./framing.js";
 export type Vec3 = [number, number, number];
@@ -603,6 +604,8 @@ export interface Post {
   outputs: OutputId[];
   outputStages: Partial<Record<Format, PostStage>>;
   article?: { draft?: ArticleDraft; export?: { files: string[] }; stage: "draft" | "images" | "export" };
+  /** Texts the developer posts by hand. */
+  social?: SocialTexts;
   /** Extra direction for the agent. */
   brief: string;
   questions: Question[];

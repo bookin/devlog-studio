@@ -4,6 +4,7 @@ import { promptGuidance } from "../shared/archetypes.js";
 import { coHostPersona } from "../shared/cohost.js";
 import { spokenTurns } from "../shared/turns.js";
 import type { Post, Format, Script, Suggestion } from "../shared/types.js";
+import { SOCIAL_LIMIT, socialLength, TELEGRAM_CAPTION_LIMIT, type ChainChoice, type SocialPiece } from "../shared/social.js";
 import type { FeedTopics } from "../shared/projects.js";
 
 const opening = () => getProject().settings.archetype === "news"
@@ -297,6 +298,47 @@ ${topicBlock(suggestions)}
 
 ${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}${qa ? `Developer answers:\n${qa}\n` : ""}
 Use one or two plain sentences and at most ${maxLength} characters. ${linksTo ? `A link to the ${linksTo} is added after your text, so don't write a link or "link below".` : "Don't include a link."} Use no hashtags unless one is the natural name of the topic, and no emoji. Claim only what the evidence and the developer's answers support.`;
+}
+
+const CHAIN_RULE: Record<ChainChoice, string> = {
+  auto: "chain: a longer version as a post and its replies, only when the story has more worth telling than one post holds, such as several steps, a failed attempt with its reason, or a comparison. Most topics don't need one: return an empty list then.",
+  always: "chain: a longer version as a post and its replies, 3 to 7 parts.",
+  never: "chain: always an empty list.",
+};
+
+/** Texts for platforms where the developer posts by hand, in every language at once. */
+export function socialTextsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], activity: string, chains: ChainChoice) {
+  const qa = ep.questions.filter((q) => q.answer.trim()).map((q) => `Q: ${q.question}\nA: ${q.answer}`).join("\n\n");
+  return `${studio()}
+
+Write social posts about this work, in the developer's first-person voice, in Russian (ru) and English (en). Investigate the commits and files as needed.
+
+Topics:
+${topicBlock(suggestions)}
+
+${materialBlock(materials)}${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}${qa ? `Developer answers:\n${qa}\n` : ""}${activity ? `${activity}\n` : ""}
+Voice:
+- Calm, honest and specific, like a person telling others about their work. Give one concrete detail rather than praise.
+- No engagement bait: no cliffhangers, no "read on", "thread below" or "you won't believe", no questions asked only to get replies, no exaggeration.
+- Write each language on its own, the way a native speaker would say it. Don't translate one from the other. The facts are the same in both.
+- In Russian, avoid forms that reveal the developer's gender, such as past-tense first-person verbs, unless the direction or the answers show it.
+- Readers don't know the project: say in a few words what it is. Avoid internal names and jargon.
+- Claim only what the evidence and the developer's answers support. Never mention keys, server addresses, private data, other people's names or details of a security weakness.
+- No links, because the developer adds them. No hashtags except where a platform below asks for them. No emoji.
+
+Per platform:
+- threads.single: one post, complete on its own, at most ${SOCIAL_LIMIT.threads} characters; aim for 200 to 400.
+- x.single: one post, complete on its own, at most ${SOCIAL_LIMIT.x} characters; aim for 230 or fewer.
+- threads.chain and x.chain, each part within the same limit. ${CHAIN_RULE[chains]} The first part must make sense and be worth reading without the rest. Each reply adds something new. Don't number the parts or announce that more follows. Decide for each platform on its own.
+- telegram: a post for a channel, in short paragraphs of plain text without markup. Stay within ${TELEGRAM_CAPTION_LIMIT} characters, so that it fits under a picture, unless the story needs more; never more than ${SOCIAL_LIMIT.telegram}.
+- instagram.caption: at most ${SOCIAL_LIMIT.instagram} characters, with the point in the first line and 3 to 5 fitting hashtags at the end. instagram.slides: a plan for a carousel of 3 to 7 slides. For each slide, say what it shows, naming a material from the list above when one fits, and the short text on it. Return an empty list when one picture is enough.`;
+}
+
+/** Asks for shorter versions of the texts that don't fit their platform. */
+export function shorterTextsPrompt(pieces: SocialPiece[]) {
+  return `These social posts are too long for their platform. Rewrite each one in its own language so that it fits, with the same facts and voice. Cut details rather than squeezing sentences. Return every text with its ID.
+
+${pieces.map((p) => `[${p.id}] ${socialLength(p.platform, p.text)} characters now, at most ${Math.floor(SOCIAL_LIMIT[p.platform] * 0.9)} allowed:\n${p.text}`).join("\n\n")}`;
 }
 
 export function questionsPrompt(ep: Post, suggestions: Suggestion[], materials: string[]) {

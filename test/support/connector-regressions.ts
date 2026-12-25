@@ -22,7 +22,7 @@ import { statsReport } from "../../server/stats.js";
 import { postsOverview } from "../../server/egress/overview.js";
 import { refreshPublicationMetrics, startPublishJob, postPublications, approvePublication, assertAcyclic, cancelPublication, createPublication, deleteEgressConnection, deletePublication, getEgressConnection, listPublications, publicEgressConnection, publishDue, publishLateNow, recoverPublishing, saveEgressConnection, updatePublication } from "../../server/egress/publish.js";
 import { evidenceSnapshot } from "../../server/verification.js";
-import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialText, generateScript } from "../../server/pipeline.js";
+import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
 import type { runAgent } from "../../server/agent.js";
 
 const emptyPost = (id: string, patch: Partial<Post> = {}): Post => ({ id, title: "Topic", createdAt: "2026-11-04T00:00:00.000Z", suggestionIds: [], materialIds: [], outputs: ["portrait"], outputDirs: [], outputStages: {}, brief: "", questions: [], scripts: {}, narration: {}, renders: {}, stage: "questions", ...patch });
@@ -616,6 +616,27 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.equal(draft.slug, "building-the-shop");
     assert.equal(draft.coverId, undefined);
     assert.doesNotMatch(draft.body, /\{\{image:missing\}\}/);
+  });
+
+  await t.test("social texts are written in both languages, and one that doesn't fit is shortened once", async () => {
+    const set = (x: string) => ({ threads: { single: " One post. ", chain: ["Only part"] }, x: { single: x, chain: ["First", "Second"] }, telegram: "Channel post", instagram: { caption: "Caption", slides: ["The shop", ""] } });
+    const prompts: string[] = [];
+    const agent = (async ({ prompt }: { prompt: string }) => {
+      prompts.push(prompt);
+      return { agent: "claude", output: prompts.length === 1 ? { ru: set("ж".repeat(300)), en: set("Fits") } : { texts: [{ id: "ru.x.single", text: "Короче" }, { id: "en.x.single", text: "Not asked for" }] } };
+    }) as unknown as typeof runAgent;
+    await store.savePost(pid, emptyPost("ep-social", { suggestionIds: ["sug-shop"] }));
+    await inProject(() => writeSocialTexts("ep-social", "auto", () => {}, "claude", agent));
+    const { texts } = (await store.loadPost(pid, "ep-social")).social!;
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /only when the story has more worth telling/);
+    assert.equal(texts.ru.x.single, "Короче");
+    assert.equal(texts.en.x.single, "Fits", "a text that fits stays as it was");
+    assert.deepEqual(texts.ru.threads, { single: "One post.", chain: [] }, "a chain of one is no chain");
+    assert.deepEqual(texts.en.instagram.slides, ["The shop"]);
+    prompts.length = 0;
+    await inProject(() => writeSocialTexts("ep-social", "never", () => {}, "claude", (async () => ({ agent: "claude", output: { ru: set("a"), en: set("b") } })) as unknown as typeof runAgent));
+    assert.deepEqual((await store.loadPost(pid, "ep-social")).social!.texts.en.x.chain, []);
   });
 
   await t.test("an article exports to a folder, and a dependent links to it", async () => {

@@ -356,6 +356,9 @@
   .article-preview-note { display: block; margin: 6px 0; padding: 6px 10px; font-size: 13px; line-height: 1.4; border: 1px dashed var(--border); color: var(--muted-foreground); }
   .publication-details { display: flex; flex-direction: column; gap: 2px; }
   .publication-details p { margin: 0; }
+  .social-piece { display: flex; flex-direction: column; gap: 6px; }
+  .social-over { color: var(--destructive); }
+  .social-slides { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
   .publication-content { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .publication-state { font-size: 12px; color: var(--muted-foreground); }
   .publication-state.published { color: var(--foreground); font-weight: 600; }

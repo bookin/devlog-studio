@@ -21,6 +21,7 @@ const KIND_LABEL: Record<string, string> = {
   links: "Checking links",
   preview: "Previewing a page",
   imagegen: "Generating images",
+  socialTexts: "Writing social texts",
   social: "Writing a post",
   article: "Writing an article",
   verify: "Checking co-host lines",

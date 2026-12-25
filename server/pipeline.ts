@@ -10,13 +10,14 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config, CACHE_DIR, type AgentKind } from "./config.js";
 import { activeSources, commitRef, latestSnapshotTime, collectCommitsBetween, collectEvidence, commitsByHash, type Evidence } from "./discovery.js";
-import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
-import { articlePrompt, articleReviewPrompt, socialTextPrompt, backfillPrompt, sessionReviewPrompt, dialogueReviewPrompt, discoveryPrompt, feedPrompt, fixClaimsPrompt, questionsPrompt, reviewPrompt, storyDraftPrompt, verifyPrompt } from "./prompts.js";
+import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, SOCIAL_TEXTS_SCHEMA, SHORTER_TEXTS_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
+import { articlePrompt, articleReviewPrompt, socialTextPrompt, socialTextsPrompt, shorterTextsPrompt, backfillPrompt, sessionReviewPrompt, dialogueReviewPrompt, discoveryPrompt, feedPrompt, fixClaimsPrompt, questionsPrompt, reviewPrompt, storyDraftPrompt, verifyPrompt } from "./prompts.js";
 import { answersOf, assertCoHostVerified, evidenceSnapshot, scriptFingerprint, verificationFingerprint, verificationResult, type VerifiedClaim } from "./verification.js";
 import { activityContext, listRecords } from "./ingress/sync.js";
 import { feedContext, type FeedDetail } from "./ingress/feeds.js";
 import type { ActivityRecord } from "../shared/activity.js";
 import type { SessionDigest } from "../shared/activity.js";
+import { normalizeSocial, replacePiece, socialLength, SOCIAL_LIMIT, tooLong, type ChainChoice } from "../shared/social.js";
 import { coHostDisclosure } from "../shared/cohost.js";
 import { articleImageChoices, imageRefs, slugOf } from "./egress/article.js";
 import { deletePostPublications, listPublications, updatePublication } from "./egress/publish.js";
@@ -862,6 +863,38 @@ export async function writeSocialText(publicationId: string, log: Log, agent?: A
   logCost(log, costUsd);
   await updatePublication(publicationId, { content: { text: `${output.text.trim()}${placeholder}`, title: publication.content.title ?? ep.title } });
   log("Text written.");
+}
+
+/** Writes the texts that the developer posts by hand, and has texts that don't fit their platform shortened once. */
+export async function writeSocialTexts(epId: string, chains: ChainChoice, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
+  const ep = await loadPost(projectId(), epId);
+  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const mats = await materialsForAgent(await episodeMaterials(ep));
+  const { output, costUsd } = await write<Record<string, unknown>>({
+    prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains),
+    schema: SOCIAL_TEXTS_SCHEMA, images: mats.images, agent, log,
+  });
+  logCost(log, costUsd);
+  const texts = normalizeSocial(output);
+  if (chains === "never") for (const set of Object.values(texts)) { set.threads.chain = []; set.x.chain = []; }
+  const long = tooLong(texts);
+  if (long.length) {
+    log(`Shortening ${long.length} text(s) that don't fit their platform…`);
+    try {
+      const shorter = await write<{ texts: Array<{ id: string; text: string }> }>({ prompt: shorterTextsPrompt(long), schema: SHORTER_TEXTS_SCHEMA, agent, log });
+      logCost(log, shorter.costUsd);
+      for (const { id, text } of shorter.output.texts) {
+        const piece = long.find((p) => p.id === id);
+        if (piece && text.trim() && socialLength(piece.platform, text.trim()) < socialLength(piece.platform, piece.text)) replacePiece(texts, id, text.trim());
+      }
+    } catch (err) {
+      if (err instanceof CancelledError) throw err;
+      log(`Shortening skipped: ${(err as Error).message}`);
+    }
+    for (const p of tooLong(texts)) log(`Still too long: ${p.id}, ${socialLength(p.platform, p.text)} of ${SOCIAL_LIMIT[p.platform]} characters.`);
+  }
+  await updatePost(projectId(), epId, (e) => { e.social = { writtenAt: new Date().toISOString(), texts }; });
+  log("Social texts written.");
 }
 
 /** Writes a script without storing it: first draft, read-through and, for a co-hosted format, verification. */
