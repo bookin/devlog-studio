@@ -1,3 +1,4 @@
+import { WORKING_LANGUAGE_LABEL, WORKING_LANGUAGES, type WorkingLanguage } from "../shared/languages";
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -100,6 +101,12 @@ export function ProjectSettingsPage({ project, onSaved }: { project: Project; on
         <label>Public title<input value={s.publicTitle} onChange={(e) => edit((p) => { p.settings.publicTitle = e.target.value; })} /><span className="field-hint">{PUBLIC_TITLE_HINT}</span></label>
         <label>Description for prompts<textarea value={s.description} onChange={(e) => edit((p) => { p.settings.description = e.target.value; })} /><span className="field-hint">{DESCRIPTION_HINT}<br />{descriptionExample(s.description.trim())}</span></label>
         <ArchetypePicker value={s.archetype} hint="Sets the default for the guidance below. Text you customized stays, and content globs do not change." onChange={(archetype) => edit((p) => { p.settings.archetype = archetype; })} />
+        <label>Working language
+          <select value={s.workingLanguage ?? "en"} onChange={(e) => edit((p) => { p.settings.workingLanguage = e.target.value as WorkingLanguage; })}>
+            {WORKING_LANGUAGES.map((l) => <option key={l} value={l}>{WORKING_LANGUAGE_LABEL[l]}</option>)}
+          </select>
+          <span className="field-hint">The language of what the agent writes for you: suggestions, questions and shot requests. Social posts, articles and scripts keep their own languages.</span>
+        </label>
         <PromptGuidanceField settings={s} onChange={(guidance) => edit((p) => { if (guidance === undefined) delete p.settings.promptGuidance; else p.settings.promptGuidance = guidance; })} />
       </SettingsSection>
 

@@ -404,6 +404,12 @@ Choose the default agent in **Settings**, or per action from the dropdown.
 - `npm run check:public` fails on personal absolute paths and on anything shaped like a secret in tracked files.
 - `npm run test:render` is a separate smoke test that renders a real draft, writes its temporary Garage objects and deletes them afterwards. Run it explicitly when those services are available.
 
+## Languages
+
+The interface is available in English and Russian. Choose the language at the top of the page. Each browser remembers its own choice, and a new one starts from the browser's language. Components are written in English, and `web/ru.ts` holds the Russian text. A string without a translation shows in English. Titles and texts you wrote stay as they are.
+
+**Working language** under Project settings > General sets the language of what the agent writes for you: suggestions, questions and shot requests. Social posts, articles and scripts keep their own languages. Existing suggestions stay as they are.
+
 ## Development
 
 - `video/` holds the video's drawing code: `renderer.ts` draws one frame on a canvas, `schedule.ts` says what plays when, and `bumpers.ts` maps each bumper style to its animation. The browser preview (`web/VideoPlayer.tsx`) and the export (`server/render.ts`) both use it, with `@napi-rs/canvas` and ffmpeg on the server.

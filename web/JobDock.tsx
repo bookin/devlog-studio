@@ -177,7 +177,7 @@ export function JobDock({ titleFor }: { titleFor: (job: Job) => string | undefin
         ? null
         : visible.map((j) => {
             const title = titleFor(j);
-            const last = j.status === "failed" ? `Failed: ${j.error ?? "unknown error"}` : j.log.at(-1)?.replace(/^\S+\s/, "") ?? "Starting…";
+            const last = j.status === "failed" ? `Failed: ${j.error ?? "unknown error"}` : j.log.at(-1)?.replace(/^\S+\s(?:[AP]M\s)?/, "") ?? "Starting…";
             const cancelling = j.status === "running" && j.log.at(-1)?.endsWith("Cancelling…");
             return (
               <div key={j.id} className={`job-dock-item ${j.status}`}>

@@ -1,3 +1,4 @@
+import type { WorkingLanguage } from "./languages.js";
 import type { ActivitySource } from "./activity.js";
 import type { StudioConfig } from "../server/config.js";
 import type { ProjectArchetype } from "./archetypes.js";
@@ -131,6 +132,8 @@ export interface ProjectSettings {
   archetype: ProjectArchetype;
   /** Absent means the default of the archetype. */
   promptGuidance?: string;
+  /** Language of what the agent writes for the developer, such as topics and questions. Published texts have their own. Absent means English. */
+  workingLanguage?: WorkingLanguage;
   sources: Source[];
   primarySourceId: string;
   discovery: { initialDays: number };

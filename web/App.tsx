@@ -11,6 +11,8 @@ import { ProjectSettingsPage, GlobalSettingsPage } from "./ProjectSettings";
 import { MaterialsPage } from "./Materials";
 import { StatsPage } from "./Stats";
 import type { Project } from "../shared/projects";
+import { WORKING_LANGUAGE_LABEL, WORKING_LANGUAGES, type WorkingLanguage } from "../shared/languages";
+import { interfaceLanguage, setInterfaceLanguage } from "./interface-language";
 import { JobDock, JOB_FINISHED } from "./JobDock";
 import { PathField } from "./PathField";
 import { ArchetypePicker } from "./ArchetypeFields";
@@ -53,6 +55,9 @@ export function App() {
       </select>
       <nav>{selected && <><a href={projectHref()}>Calendar</a><a href={projectHref("/activity")}>Activity</a><a href={projectHref("/posts")}>Posts</a><a href={projectHref("/materials")}>Materials</a><a href={projectHref("/stats")}>Statistics</a><a href={projectHref("/settings")}>Project settings</a></>}</nav>
       <a className="top-settings" href="#/settings">Global settings</a>
+      <select className="w-auto" aria-label="Interface language" value={interfaceLanguage()} onChange={(e) => setInterfaceLanguage(e.target.value as WorkingLanguage)}>
+        {WORKING_LANGUAGES.map((l) => <option key={l} value={l}>{WORKING_LANGUAGE_LABEL[l]}</option>)}
+      </select>
       {selected && !selected.deletion && selected.settings.captureTargets.length > 0 && <CaptureIndicator project={selected} />}
     </header>
     {error && <div className="error">{error}</div>}

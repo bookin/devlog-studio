@@ -1,6 +1,7 @@
 import { capturePromptRules } from "./capture/provider.js";
 import { getProject } from "./projects.js";
 import { promptGuidance } from "../shared/archetypes.js";
+import { languageRule } from "../shared/languages.js";
 import { coHostPersona } from "../shared/cohost.js";
 import { spokenTurns } from "../shared/turns.js";
 import type { Post, Format, Script, Suggestion } from "../shared/types.js";
@@ -12,7 +13,7 @@ const opening = () => getProject().settings.archetype === "news"
   : `You help a solo developer turn daily progress on ${getProject().settings.description} into short devlog videos for YouTube, YouTube Shorts, Instagram Reels and TikTok.`;
 const studio = () => `${opening()}
 Your working directory is the project's primary Git repository. Sources (all read-only): ${getProject().settings.sources.filter((s) => !s.archived).map((s) => `${s.label} [${s.id}]: ${s.path}`).join("; ")}. You may read files and run read-only git commands (git log, git show, git diff, git status) to understand changes. Never modify anything.
-${promptGuidance(getProject().settings)}`;
+${promptGuidance(getProject().settings)}${languageRule(getProject().settings.workingLanguage)}`;
 
 const MATERIALS_RULE = `Materials are screenshots and videos the developer uploaded, each with a date and an annotation in the developer's own words. They can show experiments, abandoned approaches and states the repository no longer contains. Look at the preview images. Treat annotations like notes: weight them highly, and never contradict them. A material group is a set the developer marked as belonging together, such as a series of drafts or iterations: tell its story as one beat, and show it together, normally as one "stack" slide with the members in the listed order.`;
 

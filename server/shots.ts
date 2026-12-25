@@ -113,7 +113,7 @@ Rules:
 - Don't change the working copies: no checkout, stash or worktree there. Take an older state with "git archive <commit>" into a temporary folder outside the project, run it from there, and delete the folder afterwards.
 - Don't open or copy files with secrets (.env, keys, certificates). Use test data, and keep names, addresses and other private data out of the picture.
 - ${r.kind === "beforeAfter" ? "Make both pictures the same way: same screen size, same place in the app, same data. Only the change may differ." : "Show the real project. Don't stage something it can't do."}
-- Look at every capture before you hand it in. If the shot can't be made honestly, say why instead of making something up.
+${project.settings.workingLanguage === "ru" ? "- Write the titles, annotations and the note in Russian.\n" : ""}- Look at every capture before you hand it in. If the shot can't be made honestly, say why instead of making something up.
 - Stop the servers you started.
 
 Hand in each file on its own, with the day its state is from:

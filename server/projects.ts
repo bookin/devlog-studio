@@ -13,6 +13,7 @@ import type { EgressConnection } from "../shared/publications.js";
 import { listJobs } from "./jobs.js";
 import { deleteKey, deletePrefix, listKeys } from "./storage.js";
 import { pinDefaultCaptureTarget } from "../shared/references.js";
+import { isWorkingLanguage } from "../shared/languages.js";
 import { ARCHETYPES, isArchetype, type ProjectArchetype } from "../shared/archetypes.js";
 
 const projects = new Map<string, Project>();
@@ -99,6 +100,7 @@ export async function saveProject(id: string, settings: ProjectSettings, slug = 
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("Use a URL slug with letters, numbers and hyphens");
   if (!settings.name?.trim() || !settings.sources.some((s) => s.id === settings.primarySourceId && !s.archived)) throw new Error("A name and an active primary source are required");
   if (!isArchetype(settings.archetype)) throw new Error("Choose a project type");
+  if (settings.workingLanguage !== undefined && !isWorkingLanguage(settings.workingLanguage)) throw new Error("Choose a working language");
   if (settings.coHost?.enabled) {
     if (!settings.coHost.name?.trim()) throw new Error("Enter a name for the co-host");
     if (!settings.coHost.voiceId?.trim()) throw new Error("Enter a voice ID for the co-host");

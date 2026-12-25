@@ -59,12 +59,12 @@
   details summary { cursor: pointer; color: var(--muted-foreground); }
 
   /* Header */
-  .top { display: flex; align-items: center; gap: 24px; padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--background); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--background); }
   .brand { font-family: var(--font-heading); font-weight: 700; text-decoration: none; font-size: 18px; }
   .brand span { font-family: var(--font-sans); font-weight: 400; color: var(--muted-foreground); margin-left: 6px; }
   .top .project-switcher { width: 190px; min-width: 130px; flex: 0 1 190px; }
   .top .brand, .top nav a, .top .pill { white-space: nowrap; flex-shrink: 0; }
-  .top nav { display: flex; gap: 16px; flex: 1; }
+  .top nav { display: flex; gap: 14px; flex: 1 0 auto; }
   .top nav a { text-decoration: none; color: var(--muted-foreground); }
   .top nav a:hover { color: var(--foreground); }
   .top .top-settings { margin-left: auto; white-space: nowrap; flex-shrink: 0; text-decoration: none; color: var(--muted-foreground); }
