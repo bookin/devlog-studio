@@ -37,7 +37,7 @@ const SUGGESTION_RULES = (existingTitles: string[]) => `Task: propose notable, v
 - hook: the first spoken sentence of a short; concrete and curious, no clickbait.
 - suggestedShots: concrete visuals that would show the change (a before/after, an uploaded material, or the kinds of shot named above).
 - commits: sourceId:hash references exactly as supplied in the evidence (use the sourceId and full hash fields). duplicateOf: an existing suggestion ID only when explicitly requested, otherwise an empty string. files: the most relevant paths. notes: verbatim note texts used. materials: ids of the materials that belong to the story.
-- Do not repeat these already-proposed topics unless there is genuinely new progress: ${existingTitles.length ? existingTitles.map((t) => `"${t}"`).join(", ") : "(none)"}.
+- Do not repeat a piece of work that already has its own topic among these, unless there is genuinely new progress: ${existingTitles.length ? existingTitles.map((t) => `"${t}"`).join(", ") : "(none)"}.
 Return an empty list if nothing is notable.`;
 
 export function discoveryPrompt(evidenceFile: string, existingTitles: string[]) {
