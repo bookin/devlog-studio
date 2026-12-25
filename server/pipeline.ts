@@ -9,7 +9,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config, CACHE_DIR, type AgentKind } from "./config.js";
-import { activeSources, commitRef, latestSnapshotTime, collectCommitsBetween, collectEvidence, commitsByHash, type Evidence } from "./discovery.js";
+import { activeSources, commitRef, latestSnapshotTime, collectCommitsBetween, uncommittedBetween, collectEvidence, commitsByHash, type Evidence } from "./discovery.js";
 import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, SOCIAL_TEXTS_SCHEMA, SHORTER_TEXTS_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
 import { articlePrompt, articleReviewPrompt, socialTextPrompt, socialTextsPrompt, shorterTextsPrompt, backfillPrompt, sessionReviewPrompt, dialogueReviewPrompt, discoveryPrompt, feedPrompt, fixClaimsPrompt, questionsPrompt, reviewPrompt, storyDraftPrompt, verifyPrompt } from "./prompts.js";
 import { answersOf, assertCoHostVerified, evidenceSnapshot, scriptFingerprint, verificationFingerprint, verificationResult, type VerifiedClaim } from "./verification.js";
@@ -366,6 +366,7 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
       range: { since: week.from, toCommit: week.to },
       commits,
       workingChanges: [],
+      uncommitted: (await Promise.all(activeSources().map((s) => inContext({ sourceId: s.id }, () => uncommittedBetween(week.from, week.to))))).flat(),
       notes: notes.filter((n) => n.date >= week.from && n.date <= week.to).map((n) => ({ date: n.date, text: n.text })),
       materials: agentMaterials.lines,
       sessions: sessions.map(sessionFacts),
@@ -484,6 +485,7 @@ export async function draftStory(request: StoryRequest, log: Log, agent?: AgentK
     retell: retell ? { id: retell.id, title: retell.title, hook: retell.hook, summary: retell.summary, whyItMatters: retell.whyItMatters, highlights: retell.highlights, materials: retell.materialIds, suggestedShots: retell.suggestedShots } : undefined,
     commits,
     workingChanges: [],
+    uncommitted: (await Promise.all(activeSources().map((s) => inContext({ sourceId: s.id }, () => uncommittedBetween(from, to))))).flat(),
     notes: (await listNotes(pid)).filter((n) => n.date >= from && n.date <= to).map((n) => ({ date: n.date, text: n.text })),
     materials: agentMaterials.lines,
     sessions: sessions.map(sessionFacts),

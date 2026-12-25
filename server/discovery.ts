@@ -16,6 +16,8 @@ export function mergeCommits(lists: CommitEvidence[][]): CommitEvidence[] {
   return lists.flat().sort((a, b) => a.date.localeCompare(b.date) || a.sourceId.localeCompare(b.sourceId) || a.hash.localeCompare(b.hash));
 }
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import nodePath from "node:path";
 import { promisify } from "node:util";
 import { config } from "./config.js";
 
@@ -220,6 +222,46 @@ export function collectCommitsBetween(from: string, to: string) {
 }
 
 /** Date of the first commit (YYYY-MM-DD). */
+/** Files of one folder that aren't committed yet. */
+export interface UncommittedFolder {
+  sourceId: string;
+  folder: string;
+  files: number;
+  /** Latest first. */
+  examples: string[];
+  lastChanged: string;
+}
+const UNCOMMITTED_FOLDERS = 60;
+const EXAMPLES = 8;
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * Work of a period that Git doesn't have yet, by folder: names and dates, no content. It shows that something a
+ * session asked for exists. A file changed again later counts for the later day only.
+ */
+export async function uncommittedBetween(from: string, to: string): Promise<UncommittedFolder[]> {
+  const entries = (await git(["status", "--porcelain=v1", "-z", "-uall"])).split("\0");
+  const root = (await git(["rev-parse", "--show-toplevel"])).trim();
+  const folders = new Map<string, Array<{ name: string; day: string; time: number }>>();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.length < 4) continue;
+    const st = entry.slice(0, 2).trim();
+    const path = entry.slice(3);
+    if (st.startsWith("R") || st.startsWith("C")) i++;
+    if (st.includes("D")) continue;
+    const stat = await fs.stat(nodePath.join(root, path)).catch(() => undefined);
+    if (!stat?.isFile()) continue;
+    const day = localDay(stat.mtime);
+    if (day < from || day > to) continue;
+    const folder = nodePath.posix.dirname(path);
+    folders.set(folder, [...(folders.get(folder) ?? []), { name: nodePath.posix.basename(path), day, time: stat.mtimeMs }]);
+  }
+  return [...folders].map(([folder, files]) => {
+    files.sort((a, b) => b.time - a.time);
+    return { sourceId: currentSource().id, folder, files: files.length, examples: files.slice(0, EXAMPLES).map((f) => f.name), lastChanged: files[0].day };
+  }).sort((a, b) => a.folder.split("/").length - b.folder.split("/").length || b.files - a.files).slice(0, UNCOMMITTED_FOLDERS);
+}
 export async function firstCommitDate(): Promise<string> {
   if (!currentContext().sourceId) return (await Promise.all(activeSources().map((s) => inContext({ sourceId: s.id }, firstCommitDate)))).filter(Boolean).sort()[0] ?? "";
   const out = await git(["log", "--reverse", "--format=%ad", "--date=short"]);

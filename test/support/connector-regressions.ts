@@ -156,11 +156,20 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     const session_id = "claude-sessions:review:2026-10-14";
     const raw = (title: string) => ({ title, duplicateOf: "", hook: "New", summary: title, whyItMatters: "", kind: "story", appeal: 3, recommendedFormat: "short", workDate: "2026-10-14", commits: [], files: [], notes: [], materials: [], suggestedShots: [], sessions: [session_id, "claude-sessions:foreign:2026-10-14"] });
     const edit = (suggestionId: string) => ({ suggestionId, hook: "New hook", summary: "New summary", whyItMatters: "New why", reason: "The sessions show the real difficulty.", commits: [], sessions: [session_id] });
+    // The project's source is this repository, so its uncommitted files need a folder of their own.
+    const clips = path.join(process.cwd(), "session-review-clips");
+    fs.mkdirSync(clips, { recursive: true });
+    t.after(() => fs.rmSync(clips, { recursive: true, force: true }));
+    for (const [name, day] of [["a.txt", "2026-10-13"], ["b.txt", "2026-10-15"], ["later.txt", "2026-11-02"]]) {
+      fs.writeFileSync(path.join(clips, name), name);
+      fs.utimesSync(path.join(clips, name), new Date(`${day}T12:00:00`), new Date(`${day}T12:00:00`));
+    }
     let calls = 0;
     const writer = (async ({ prompt }: { prompt: string }) => {
       calls++;
       const evidence = JSON.parse(fs.readFileSync(/JSON file: ([^\r\n]+)/.exec(prompt)![1], "utf8"));
       assert.deepEqual(evidence.sessions.map((s: { id: string }) => s.id), [session_id], "an excluded session stays out");
+      assert.deepEqual(evidence.uncommitted.filter((f: { folder: string }) => f.folder.startsWith("session-review-clips")).map((f: { folder: string; files: number; examples: string[] }) => [f.folder, f.files, f.examples]), [["session-review-clips", 2, ["b.txt", "a.txt"]]], "uncommitted files of the week are listed by folder, others aren't");
       assert.ok(evidence.existingSuggestions.some((s: { id: string; status: string }) => s.id === "sr-dismissed" && s.status === "dismissed"));
       return { agent: "claude", output: {
         covered: [{ suggestionId: "sr-covered", commits: [], sessions: [session_id] }, { suggestionId: "sr-dismissed", commits: [], sessions: [session_id] }, { suggestionId: "unknown", commits: [], sessions: [] }],

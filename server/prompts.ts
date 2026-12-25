@@ -96,6 +96,8 @@ ${SUGGESTION_RULES(existingTitles)}
 ${STORY_SIZE_RULE}`;
 }
 
+const UNCOMMITTED_RULE = ` "uncommitted" lists folders with files of this period that aren't in Git yet, such as videos, pictures, documents and scripts. Work can be finished without a commit: look at the files a session led to, and when they show a finished result, treat it like any other finished work. Give their paths in files and leave commits empty.`;
+
 export function sessionReviewPrompt(evidenceFile: string, from: string, to: string, existingTitles: string[]) {
   return `${studio()}
 
@@ -105,7 +107,7 @@ ${MATERIALS_RULE}
 The repository has moved on since then: describe the state at that time, and check current files only to understand what a change did.
 workDate: the YYYY-MM-DD the work happened, between ${from} and ${to}.
 
-Sessions show what commits leave out: what the developer tried, what failed, what changed direction and why. A session's prompts are requests, not results. Treat something as done only when commits, materials or later prompts support it. Your text can reach a public video, so describe the work in your own words and never quote a prompt.
+Sessions show what commits leave out: what the developer tried, what failed, what changed direction and why. A session's prompts are requests, not results. Treat something as done only when commits, materials, uncommitted files or later prompts support it.${UNCOMMITTED_RULE} Your text can reach a public video, so describe the work in your own words and never quote a prompt.
 
 Compare what you find with the existing suggestions, and put each finding in one of three lists:
 - covered: an existing suggestion already tells this story. Give its ID, and the commit references and session IDs that belong to it.
@@ -132,7 +134,7 @@ The repository has moved on since then: describe the state at that time, and che
 The angle:
 - The description sets the angle, even where an existing suggestion tells the story another way.${retelling ? "\n- Keep the retold suggestion's facts that are still true, and write its title, hook, summary and whyItMatters anew for this angle." : ""}
 - What the description says happened counts as evidence, including what the developer no longer has. Never plan a shot around something the developer says is gone.
-- Every other claim needs support in the commits, sessions, notes or materials. A session's prompts are requests, not results. Treat something as done only when commits, materials or later prompts support it.
+- Every other claim needs support in the commits, sessions, notes or materials. A session's prompts are requests, not results. Treat something as done only when commits, materials, uncommitted files or later prompts support it.${UNCOMMITTED_RULE}
 - unsupported: anything the description implies that the evidence doesn't show. Leave the claim out of the text unless the developer stated it. An empty list is fine.
 - Your text can reach a public video, so describe the work in your own words and never quote a prompt.
 
