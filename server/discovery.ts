@@ -42,6 +42,8 @@ function gitStdin(args: string[], input: string): Promise<string> {
     child.stderr.on("data", (d) => (err += d));
     child.on("error", reject);
     child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`git ${args[0]} failed: ${err}`))));
+    // When git ends early, its exit code says why.
+    child.stdin.on("error", () => {});
     child.stdin.end(input);
   });
 }

@@ -73,6 +73,8 @@ export function spawnCollect(cmd: string, args: string[], stdin: string, log?: L
       clearTimeout(timer);
       resolve({ stdout, stderr, code: code ?? 1 });
     });
+    // A CLI that ends before it reads the prompt breaks the pipe. Its exit code and output say why, so this must not end the app.
+    child.stdin.on("error", () => {});
     child.stdin.end(stdin);
   });
 }

@@ -26,7 +26,7 @@ import { backfillPrompt, discoveryPrompt, sessionReviewPrompt, storyDraftPrompt 
 import { deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
 import { collectCommits } from "../../server/discovery.js";
 import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
-import type { runAgent } from "../../server/agent.js";
+import { spawnCollect, type runAgent } from "../../server/agent.js";
 
 const emptyPost = (id: string, patch: Partial<Post> = {}): Post => ({ id, title: "Topic", createdAt: "2026-11-04T00:00:00.000Z", suggestionIds: [], materialIds: [], outputs: ["portrait"], outputDirs: [], outputStages: {}, brief: "", questions: [], scripts: {}, narration: {}, renders: {}, stage: "questions", ...patch });
 const uploaded = (status: "scheduled" | "uploaded", publishAt?: string): YouTubeUpload => ({ connectionId: "c", videoId: "vid123", url: "https://www.youtube.com/shorts/vid123", status, publishAt, privacy: status === "uploaded" ? "public" : "private" });
@@ -619,6 +619,12 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.equal(draft.slug, "building-the-shop");
     assert.equal(draft.coverId, undefined);
     assert.doesNotMatch(draft.body, /\{\{image:missing\}\}/);
+  });
+
+  await t.test("an agent CLI that ends before it reads the prompt fails its task, not the app", async () => {
+    const { code, stderr } = await inProject(() => spawnCollect(process.execPath, ["-e", "console.error('signed out'); process.exit(3)"], "x".repeat(5_000_000)));
+    assert.equal(code, 3);
+    assert.match(stderr, /signed out/);
   });
 
   await t.test("topic prompts ask for the earlier state, and only the agent's own proposals weigh the story's size", async () => {
