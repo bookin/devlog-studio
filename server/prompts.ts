@@ -307,6 +307,30 @@ const CHAIN_RULE: Record<ChainChoice, string> = {
 };
 
 /** Texts for platforms where the developer posts by hand, in every language at once. */
+/** Asks which pictures and videos of the project a post still needs. */
+export function shotRequestsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], requested: string[]) {
+  return `${studio()}
+
+Decide which captures of the project this post still needs. Someone with the project at hand makes them from your request alone. Investigate the commits and files first.
+
+Topics:
+${topicBlock(suggestions)}
+
+${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}Already available:
+${materials.map((m) => `- ${m}`).join("\n") || "(nothing)"}
+Already requested:
+${requested.map((t) => `- ${t}`).join("\n") || "(nothing)"}
+
+Rules:
+- At most 3 requests, the most telling first. An empty list is right when the available material tells the story.
+- kind beforeAfter: the same view before and after the change. Prefer it when a viewer can see the difference. before is the commit right before the work started, after the commit that finished it, each as sourceId:hash.
+- kind image or video: use video only when movement is the point. before is an empty string. after is a commit, or an empty string for the current state.
+- title: a short phrase that says what the capture shows.
+- instructions: the exact page or screen, the screen size, the state and data to set up, and what must be visible. Name the steps to get there, as found in the code. Each request is handed over alone, so never refer to another one.
+- Request only what the project can show on this computer without private data, real accounts or paid services.
+- Never quote secrets or describe security weaknesses.`;
+}
+
 export function socialTextsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], activity: string, chains: ChainChoice) {
   const qa = ep.questions.filter((q) => q.answer.trim()).map((q) => `Q: ${q.question}\nA: ${q.answer}`).join("\n\n");
   return `${studio()}

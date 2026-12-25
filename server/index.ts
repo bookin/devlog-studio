@@ -1,4 +1,5 @@
 import { normalizeSocial } from "../shared/social.js";
+import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "./shots.js";
 import crypto from "node:crypto";
 import type { StoryRequest } from "../shared/types.js";
 import { videoOutput } from "./outputs/index.js";
@@ -287,11 +288,15 @@ projectApi.post(
     const attachmentSuggestion = typeof req.query.suggestionId === "string" ? req.query.suggestionId : undefined;
     const attachmentPost = typeof req.query.postId === "string" ? req.query.postId : undefined;
     if (attachmentSuggestion) await getSuggestions(projectId(), [attachmentSuggestion]);
+    const shot = typeof req.query.shotRequestId === "string" ? await getShotRequest(projectId(), req.query.shotRequestId) : undefined;
+    // The post may have been deleted since the request was made; the materials still count.
+    const shotPost = shot?.postId && (await listPosts(projectId())).some((p) => p.id === shot.postId) ? shot.postId : undefined;
     if (attachmentPost) await loadPost(projectId(), attachmentPost);
     const created = await handleUpload(req);
     const ids = created.map((m) => m.id);
     const suggestionId = typeof req.query.suggestionId === "string" ? req.query.suggestionId : undefined;
-    const postId = typeof req.query.postId === "string" ? req.query.postId : undefined;
+    const postId = attachmentPost ?? shotPost;
+    if (shot) await updateShotRequest(projectId(), shot.id, { materialIds: ids });
     if (suggestionId) await updateSuggestions(projectId(), [suggestionId], (items) => void (items[0].materialIds = [...new Set([...items[0].materialIds, ...ids])]));
     if (postId) await updatePost(projectId(), postId, (e) => void (e.materialIds = [...new Set([...e.materialIds, ...ids])]));
     return created;
@@ -332,6 +337,14 @@ projectApi.delete(
     return removeMaterial(id);
   }),
 );
+
+// ---------- shot requests ----------
+
+projectApi.get("/shot-requests", h(() => listShotRequests(projectId())));
+projectApi.post("/shot-requests", h((req) => addShotRequest(projectId(), req.body, typeof req.body?.postId === "string" ? req.body.postId : undefined)));
+projectApi.get("/shot-requests/:id/task", h(async (req) => ({ task: await shotTask(projectId(), param(req, "id")) })));
+projectApi.patch("/shot-requests/:id", h((req) => updateShotRequest(projectId(), param(req, "id"), { status: req.body?.status, note: req.body?.note })));
+projectApi.delete("/shot-requests/:id", h(async (req) => { await deleteShotRequest(projectId(), param(req, "id")); return true; }));
 
 // ---------- images from sessions ----------
 
@@ -482,6 +495,8 @@ projectApi.get(
     };
   }),
 );
+projectApi.post("/posts/:id/shot-requests/propose", epJob("shotRequests", (req, log) => proposeShotRequests(param(req, "id"), log, agentOf(req))));
+
 // ---------- social texts ----------
 projectApi.post("/posts/:id/social/write", epJob("socialTexts", (req, log) => {
   const chains = req.body?.chains;

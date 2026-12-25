@@ -1,0 +1,125 @@
+import { readShotFields, SHOT_KIND_LABEL, type ShotFields, type ShotRequest, type ShotStatus } from "../shared/shots.js";
+import { config, type AgentKind } from "./config.js";
+import { projectId } from "./context.js";
+import { runAgent, SHOT_REQUESTS_SCHEMA } from "./agent.js";
+import { activeSources, commitRef, commitsByHash } from "./discovery.js";
+import { getProject } from "./projects.js";
+import { shotRequestsPrompt } from "./prompts.js";
+import { getSuggestions, getValue, listMaterials, loadPost, newId, notFound, updateValue } from "./store.js";
+
+const KEY = "shotRequests";
+const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
+const change = (pid: string, fn: (list: ShotRequest[]) => ShotRequest[]) => updateValue<ShotRequest[]>(pid, KEY, (list = []) => fn(list));
+
+/** Requests of the project, newest first. Materials deleted since are left out. */
+export async function listShotRequests(pid: string): Promise<ShotRequest[]> {
+  const list = (await getValue<ShotRequest[]>(pid, KEY)) ?? [];
+  if (!list.length) return [];
+  const known = new Set((await listMaterials(pid)).map((m) => m.id));
+  return list.map((r) => ({ ...r, materialIds: r.materialIds.filter((id) => known.has(id)) }));
+}
+export async function getShotRequest(pid: string, id: string) {
+  const found = (await listShotRequests(pid)).find((r) => r.id === id);
+  if (!found) throw notFound("Shot request");
+  return found;
+}
+
+/** The full reference of a commit in one of the project's sources. A bare hash is looked up in the primary source. */
+async function resolveCommit(ref: string): Promise<string> {
+  const full = ref.includes(":") ? ref : `${getProject().settings.primarySourceId}:${ref}`;
+  const [commit] = await commitsByHash([full]);
+  if (!commit) throw new Error("Commit not found");
+  return commitRef(commit);
+}
+async function withCommits(fields: ShotFields): Promise<ShotFields> {
+  const out = { ...fields };
+  for (const side of ["before", "after"] as const) {
+    if (!out[side]) continue;
+    try { out[side] = await resolveCommit(out[side]); } catch { throw bad(`No commit ${out[side]} in this project's sources`); }
+  }
+  if (out.kind === "beforeAfter" && !out.before) throw bad("Give the commit that shows the state before");
+  return out;
+}
+
+export async function addShotRequest(pid: string, raw: unknown, postId?: string): Promise<ShotRequest> {
+  const fields = readShotFields(raw);
+  if (!fields) throw bad("Give a title and say what to show");
+  if (postId) await loadPost(pid, postId);
+  const request: ShotRequest = { ...(await withCommits(fields)), id: newId("shot"), createdAt: new Date().toISOString(), ...(postId ? { postId } : {}), status: "open", materialIds: [] };
+  await change(pid, (list) => [request, ...list]);
+  return request;
+}
+
+export async function updateShotRequest(pid: string, id: string, patch: { status?: unknown; note?: unknown; materialIds?: string[] }): Promise<ShotRequest> {
+  let next: ShotRequest | undefined;
+  await change(pid, (list) => list.map((r) => {
+    if (r.id !== id) return r;
+    const status = (["open", "done", "dismissed"] as ShotStatus[]).find((s) => s === patch.status) ?? r.status;
+    next = {
+      ...r, status,
+      ...(typeof patch.note === "string" ? { note: patch.note.trim() || undefined } : {}),
+      materialIds: [...new Set([...r.materialIds, ...(patch.materialIds ?? [])])],
+    };
+    return next;
+  }));
+  if (!next) throw notFound("Shot request");
+  return next;
+}
+
+/** Removes a request. Its materials stay. */
+export async function deleteShotRequest(pid: string, id: string) {
+  await getShotRequest(pid, id);
+  await change(pid, (list) => list.filter((r) => r.id !== id));
+}
+
+/** Asks the agent which captures a post still needs, and stores them as open requests. */
+export async function proposeShotRequests(epId: string, log: (line: string) => void, agent?: AgentKind, write: typeof runAgent = runAgent) {
+  const pid = projectId();
+  const ep = await loadPost(pid, epId);
+  const topics = await getSuggestions(pid, ep.suggestionIds);
+  const existing = (await listShotRequests(pid)).filter((r) => r.postId === epId);
+  const ids = new Set([...ep.materialIds, ...topics.flatMap((s) => s.materialIds)]);
+  const have = (await listMaterials(pid)).filter((m) => ids.has(m.id)).map((m) => `${m.kind}: ${m.title} (${m.date})`);
+  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: shotRequestsPrompt(ep, topics, have, existing.map((r) => r.title)), schema: SHOT_REQUESTS_SCHEMA, agent, log });
+  if (costUsd) log(`API-equivalent cost $${costUsd.toFixed(2)}`);
+  let added = 0;
+  // The newest request comes first, so the most telling one is added last.
+  for (const raw of [...output.requests].reverse()) {
+    try { await addShotRequest(pid, raw, epId); added++; } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
+  }
+  log(added ? `${added} shot request(s) added.` : "No new shots needed.");
+}
+
+const pathOf = (ref: string) => {
+  const [sourceId, hash] = ref.split(":");
+  const source = activeSources().find((s) => s.id === sourceId);
+  return `commit ${hash}${source ? ` of ${source.path}` : ""}`;
+};
+
+/** The request as a task for a coding agent with access to the project on this computer. */
+export async function shotTask(pid: string, id: string): Promise<string> {
+  const r = await getShotRequest(pid, id);
+  const project = getProject(pid);
+  const base = `http://localhost:${config().port}/api/projects/${pid}`;
+  const after = r.after ? pathOf(r.after) : "the current state of the project";
+  return `Capture this shot of ${project.settings.name} for Devlog Studio.
+
+${SHOT_KIND_LABEL[r.kind]}: ${r.title}
+${r.instructions}
+${r.kind === "beforeAfter" ? `Before: ${pathOf(r.before!)}\nAfter: ${after}` : `Show: ${after}`}
+Working copies: ${activeSources().map((s) => s.path).join(", ")}
+
+Rules:
+- Don't change the working copies: no checkout, stash or worktree there. Take an older state with "git archive <commit>" into a temporary folder outside the project, run it from there, and delete the folder afterwards.
+- Don't open or copy files with secrets (.env, keys, certificates). Use test data, and keep names, addresses and other private data out of the picture.
+- ${r.kind === "beforeAfter" ? "Make both pictures the same way: same screen size, same place in the app, same data. Only the change may differ." : "Show the real project. Don't stage something it can't do."}
+- Look at every capture before you hand it in. If the shot can't be made honestly, say why instead of making something up.
+- Stop the servers you started.
+
+Hand in each file on its own, with the day its state is from:
+curl -F "date=YYYY-MM-DD" -F "title=${r.kind === "beforeAfter" ? "Before: …" : "…"}" -F "annotation=What it shows and how it was made" -F "group=${r.title.replace(/["`$\\]/g, "")}" -F "file=@/path/to/file.png" "${base}/materials?shotRequestId=${r.id}"
+
+When every file is in, close the request:
+curl -X PATCH -H "Content-Type: application/json" -d '{"status":"done","note":"How it was made"}' "${base}/shot-requests/${r.id}"
+If it can't be made, send only the note with the reason and leave the status out.`;
+}

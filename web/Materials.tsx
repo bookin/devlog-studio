@@ -13,10 +13,11 @@ import { isMedia, pastedMedia, pasteTarget, UPLOAD_FORM_ATTRIBUTE } from "./past
 import { JOB_FINISHED } from "./JobDock";
 import { largeSessionImage, SessionImagesInbox, toolName, type SessionContext } from "./SessionImages";
 import type { SessionImage } from "../shared/activity";
+import { ShotRequests } from "./ShotRequests";
 import { SourceFilesInbox } from "./SourceFiles";
 
 /** Uploads files with shared date, annotation and tags; optional attachment to a suggestion or episode. */
-export async function uploadMaterials(files: File[], fields: { date: string; title?: string; annotation: string; tags: string; group?: string }, attach?: { suggestionId?: string; postId?: string }): Promise<Material[]> {
+export async function uploadMaterials(files: File[], fields: { date: string; title?: string; annotation: string; tags: string; group?: string }, attach?: { suggestionId?: string; postId?: string; shotRequestId?: string }): Promise<Material[]> {
   const form = new FormData();
   // Fields first, so the server knows them before the file streams arrive.
   form.append("date", fields.date);
@@ -78,7 +79,7 @@ function FilePreview({ file, onRemove }: { file: File; onRemove: () => void }) {
   );
 }
 
-export function UploadForm({ attach, defaultDate, onDone, compact }: { attach?: { suggestionId?: string; postId?: string }; defaultDate?: string; onDone: (m: Material[]) => void; compact?: boolean }) {
+export function UploadForm({ attach, defaultDate, onDone, compact }: { attach?: { suggestionId?: string; postId?: string; shotRequestId?: string }; defaultDate?: string; onDone: (m: Material[]) => void; compact?: boolean }) {
   const [files, setFiles] = useState<File[]>([]);
   const [date, setDate] = useState(defaultDate ?? fmtDate(new Date()));
   const [title, setTitle] = useState("");
@@ -236,7 +237,7 @@ export function MaterialThumb({ m, onRemove, onClick, selected }: { m: Material;
 /** Attached materials with editing and removal, the gallery picker for existing ones, and an upload form. `onEdited` runs after a material is saved or deleted. */
 const SESSION_IMAGE_PREFIX = "si-";
 
-export function MaterialAttach({ attached, all, onChange, attach, defaultDate, onUploaded, onEdited, sessions }: { attached: string[]; all: Material[]; onChange: (ids: string[]) => void; attach: { suggestionId?: string; postId?: string }; defaultDate?: string; onUploaded: (m: Material[]) => void; onEdited: () => unknown; sessions?: SessionContext }) {
+export function MaterialAttach({ attached, all, onChange, attach, defaultDate, onUploaded, onEdited, sessions }: { attached: string[]; all: Material[]; onChange: (ids: string[]) => void; attach: { suggestionId?: string; postId?: string; shotRequestId?: string }; defaultDate?: string; onUploaded: (m: Material[]) => void; onEdited: () => unknown; sessions?: SessionContext }) {
   const [picking, setPicking] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -432,7 +433,7 @@ export function MaterialsPage({ materials, sources, reload }: { materials: Mater
   const [notice, setNotice] = useState("");
   const onDeleted = (warning?: string) => { setNotice(warning ?? "Material deleted."); reload(); };
   const shown = materials.filter((m) => matchesOrigin(m, origin) && (!query || `${m.title} ${m.annotation} ${m.tags.join(" ")} ${m.group ?? ""} ${m.date} ${m.origin?.path ?? ""}`.toLowerCase().includes(query.toLowerCase())));
-  const [tab, setTab] = usePersistent<"library" | "sessions" | "sources">("materialsTab", "library");
+  const [tab, setTab] = usePersistent<"library" | "requests" | "sessions" | "sources">("materialsTab", "library");
   const [sessionImages, setSessionImages] = useState<SessionImage[] | null>(null);
   const loadSessionImages = () => api<SessionImage[]>("/api/session-images").then(setSessionImages, () => setSessionImages([]));
   useEffect(() => {
@@ -451,7 +452,15 @@ export function MaterialsPage({ materials, sources, reload }: { materials: Mater
   }, []);
   const waiting = sessionImages?.filter((i) => i.status === "inbox").length ?? 0;
   const fromSources = sourceFiles?.filter((f) => f.status === "inbox").length ?? 0;
-  const tabs = <SegTabs value={tab} onChange={setTab} items={[{ value: "library", label: "Library" }, { value: "sessions", label: `From sessions${waiting ? ` · ${waiting}` : ""}` }, { value: "sources", label: `From sources${fromSources ? ` · ${fromSources}` : ""}` }]} />;
+  const tabs = <SegTabs value={tab} onChange={setTab} items={[{ value: "library", label: "Library" }, { value: "requests", label: "Shot requests" }, { value: "sessions", label: `From sessions${waiting ? ` · ${waiting}` : ""}` }, { value: "sources", label: `From sources${fromSources ? ` · ${fromSources}` : ""}` }]} />;
+  if (tab === "requests") return (
+    <div className="panel pad materials-page">
+      <GroupOptions materials={materials} />
+      <h2>Materials</h2>
+      {tabs}
+      <ShotRequests materials={materials} onUploaded={reload} />
+    </div>
+  );
   if (tab === "sources") return (
     <div className="panel pad materials-page">
       <GroupOptions materials={materials} />

@@ -54,6 +54,8 @@ Long work (progress checks, backfills, questions, scripts, captures, narration, 
 
    ![The Materials page with uploaded screenshots, their dates, titles, annotations and tags](docs/screenshots/materials.png)
 
+   **Shot requests** list what is still to capture, for a post (step **Questions**) or the whole project (**Materials > Shot requests**). **Suggest shots** has the agent propose up to three, such as a page before and after a commit. **New request** adds your own. **Copy task for agent** gives you a text to paste into a session of your coding agent: what to show, from which commits, and how to hand the files in through the local API. They become materials of the project and the post. The task tells the agent to take older states from a copy outside your working copy. You can also add the files yourself.
+
 2. **Fill the calendar.**
    - **Backfill history** proposes suggestions for a past date range. It runs one agent call per week of commits, notes and materials, and dates each suggestion on the day the work happened. Processed weeks are remembered and skipped unless you select **re-run processed weeks**. Backfill does not change the progress-check state.
    - **Sidebar.** The first group is about the selected day: **Suggestions** lists its suggestions, **Activity** its notes, commits and materials (day cells show commit and material counts; a dot marks a note).

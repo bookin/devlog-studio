@@ -22,6 +22,8 @@ import { statsReport } from "../../server/stats.js";
 import { postsOverview } from "../../server/egress/overview.js";
 import { refreshPublicationMetrics, startPublishJob, postPublications, approvePublication, assertAcyclic, cancelPublication, createPublication, deleteEgressConnection, deletePublication, getEgressConnection, listPublications, publicEgressConnection, publishDue, publishLateNow, recoverPublishing, saveEgressConnection, updatePublication } from "../../server/egress/publish.js";
 import { evidenceSnapshot } from "../../server/verification.js";
+import { deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
+import { collectCommits } from "../../server/discovery.js";
 import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
 import type { runAgent } from "../../server/agent.js";
 
@@ -616,6 +618,35 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.equal(draft.slug, "building-the-shop");
     assert.equal(draft.coverId, undefined);
     assert.doesNotMatch(draft.body, /\{\{image:missing\}\}/);
+  });
+
+  await t.test("shot requests come from the agent or a form, and take the files handed in", async () => {
+    await store.savePost(pid, emptyPost("ep-shots", { suggestionIds: ["sug-shop"] }));
+    const head = (await inProject(() => collectCommits(["-1", "HEAD"])))[0];
+    const base = { title: "The shop", instructions: "Open the shop at 390 px", after: "" };
+    const log: string[] = [];
+    const agent = (async () => ({ agent: "claude", output: { requests: [
+      { ...base, kind: "beforeAfter", before: head.hash.slice(0, 8) },
+      { ...base, kind: "beforeAfter", before: "deadbeef00" },
+      { ...base, kind: "beforeAfter", before: "" },
+      { ...base, kind: "image", before: "", title: " " },
+    ] } })) as unknown as typeof runAgent;
+    await inProject(() => proposeShotRequests("ep-shots", (l) => log.push(l), "claude", agent));
+    const [request, ...more] = await inProject(() => listShotRequests(pid));
+    assert.equal(more.length, 0, "requests without a usable commit or title are left out");
+    assert.equal(log.filter((l) => l.startsWith("Left out")).length, 3);
+    assert.equal(request.before, `${head.sourceId}:${head.hash}`, "a short hash becomes a full reference");
+    assert.equal(request.after, undefined);
+    const task = await inProject(() => shotTask(pid, request.id));
+    assert.match(task, new RegExp(`Before: commit ${head.hash} of `));
+    assert.ok(task.includes(`/api/projects/${pid}/materials?shotRequestId=${request.id}`));
+    await inProject(() => updateShotRequest(pid, request.id, { status: "done", note: " Made by hand ", materialIds: ["gone"] }));
+    const done = await inProject(() => getShotRequest(pid, request.id));
+    assert.deepEqual([done.status, done.note, done.materialIds], ["done", "Made by hand", []], "a deleted material is left out");
+    await inProject(() => updateShotRequest(pid, request.id, { status: "nonsense" }));
+    assert.equal((await inProject(() => getShotRequest(pid, request.id))).status, "done");
+    await inProject(() => deleteShotRequest(pid, request.id));
+    await assert.rejects(() => inProject(() => getShotRequest(pid, request.id)), /not found/);
   });
 
   await t.test("social texts are written in both languages, and one that doesn't fit is shortened once", async () => {

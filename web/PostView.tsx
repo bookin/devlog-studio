@@ -3,6 +3,7 @@ import { CaptureTargetsContext } from "./project-context";
 import { outputStage } from "../shared/outputs";
 import { spokenTurns } from "../shared/turns";
 import { ArticleStep, PublishStep } from "./PublishViews";
+import { ShotRequests } from "./ShotRequests";
 import { SocialStep } from "./SocialStep";
 import { CoHostContext, CoHostPanel, PresentationChoice, TurnsEditor, useCoHost } from "./CoHostScript";
 import type { PublicConnection } from "../shared/projects";
@@ -184,6 +185,10 @@ function QuestionsStep(props: {
         {topics.map((s) => (
           <SuggestionCard key={s.id} s={s} materials={materials} inPost startOpen={topics.length === 1} onPatch={(body) => void onPatchTopic(s.id, body)} reload={onUploaded} />
         ))}
+      </div>
+      <div className="materials-box">
+        <div className="label">Shot requests</div>
+        <ShotRequests postId={ep.id} materials={materials} busy={busy} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
       </div>
       <div className="materials-box">
         <div className="label">Materials for this video</div>

@@ -239,6 +239,10 @@ const strictObject = (properties: Record<string, object>) => ({ type: "object", 
 const CHAIN_TEXT = strictObject({ single: { type: "string" }, chain: texts });
 const SOCIAL_SET = strictObject({ threads: CHAIN_TEXT, x: CHAIN_TEXT, telegram: { type: "string" }, instagram: strictObject({ caption: { type: "string" }, slides: texts }) });
 export const SOCIAL_TEXTS_SCHEMA = strictObject(Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])));
+/** Captures to request for a post. Empty commit references mean the current state. */
+export const SHOT_REQUESTS_SCHEMA = strictObject({ requests: { type: "array", items: strictObject({
+  kind: { type: "string", enum: ["beforeAfter", "image", "video"] }, title: { type: "string" }, instructions: { type: "string" }, before: { type: "string" }, after: { type: "string" },
+}) } });
 export const SHORTER_TEXTS_SCHEMA = strictObject({ texts: { type: "array", items: strictObject({ id: { type: "string" }, text: { type: "string" } }) } });
 export const SOCIAL_TEXT_SCHEMA = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
 
