@@ -22,6 +22,7 @@ import { statsReport } from "../../server/stats.js";
 import { postsOverview } from "../../server/egress/overview.js";
 import { refreshPublicationMetrics, startPublishJob, postPublications, approvePublication, assertAcyclic, cancelPublication, createPublication, deleteEgressConnection, deletePublication, getEgressConnection, listPublications, publicEgressConnection, publishDue, publishLateNow, recoverPublishing, saveEgressConnection, updatePublication } from "../../server/egress/publish.js";
 import { evidenceSnapshot } from "../../server/verification.js";
+import { backfillPrompt, discoveryPrompt, sessionReviewPrompt, storyDraftPrompt } from "../../server/prompts.js";
 import { deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
 import { collectCommits } from "../../server/discovery.js";
 import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
@@ -618,6 +619,16 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.equal(draft.slug, "building-the-shop");
     assert.equal(draft.coverId, undefined);
     assert.doesNotMatch(draft.body, /\{\{image:missing\}\}/);
+  });
+
+  await t.test("topic prompts ask for the earlier state, and only the agent's own proposals weigh the story's size", async () => {
+    await inProject(async () => {
+      const own = [discoveryPrompt("e.json", []), backfillPrompt("e.json", "2026-01-01", "2026-01-07", []), sessionReviewPrompt("e.json", "2026-01-01", "2026-01-07", [])];
+      const asked = storyDraftPrompt("e.json", "2026-01-01", "2026-01-07", "The shop", false);
+      for (const prompt of [...own, asked]) assert.match(prompt, /check what was there before its first commit/);
+      for (const prompt of own) assert.match(prompt, /Weigh each story against the whole project/);
+      assert.doesNotMatch(asked, /Weigh each story against the whole project/);
+    });
   });
 
   await t.test("shot requests come from the agent or a form, and take the files handed in", async () => {

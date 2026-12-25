@@ -16,11 +16,17 @@ ${promptGuidance(getProject().settings)}`;
 
 const MATERIALS_RULE = `Materials are screenshots and videos the developer uploaded, each with a date and an annotation in the developer's own words. They can show experiments, abandoned approaches and states the repository no longer contains. Look at the preview images. Treat annotations like notes: weight them highly, and never contradict them. A material group is a set the developer marked as belonging together, such as a series of drafts or iterations: tell its story as one beat, and show it together, normally as one "stack" slide with the members in the listed order.`;
 
+/** For proposals the agent chooses itself. When the developer describes the story, they choose its size. */
+const STORY_SIZE_RULE = `- Weigh each story against the whole project: git log shows how old it is and what it was before. When several changes serve one larger step, such as a new product, audience or capability, propose that step as a story of its own, and a part of it only when the part stands alone.`;
+
 const SUGGESTION_RULES = (existingTitles: string[]) => `Task: propose notable, video-worthy changes.
 - Group related commits, edits, notes and materials into one suggestion; one suggestion is one story a viewer can follow in under a minute.
 - Skip pure refactors, tooling, build fixes and bookkeeping unless they enable something the audience can see or use, or make a good "how I solved it" story.
 - Use git show / git diff on the most promising commits when the subject line is not enough.
-- appeal: 1–5, how interesting this is to an outside viewer.
+- The evidence is a slice of the project's history. Before you describe a change, check what was there before its first commit: git log for the paths, git show <commit>^:<path>. Say how the earlier state really was and how long it lasted. A rough draft from days earlier is a draft, not how the product used to be.
+- A flaw that the same stretch of work introduced and fixed is a step on the way. Never present it as an old problem that is now solved.
+- Every claim about the earlier state needs support in the code, commits, notes, materials or the developer's own words. Don't sharpen it for the hook.
+- appeal: 1–5, how much this would matter to an outside viewer: what it changes for users or the project first, how well it shows on screen second. A polish step of a larger story gets at most 3.
 - recommendedFormat: "short" for one visual idea, "long" for something that needs explanation, "either" otherwise.
 - hook: the first spoken sentence of a short; concrete and curious, no clickbait.
 - suggestedShots: concrete visuals that would show the change (a before/after, an uploaded material, or the kinds of shot named above).
@@ -37,7 +43,8 @@ ${MATERIALS_RULE}
 Work that only appears as uncommitted edits still counts: infer what was built from added object names and paths.
 workDate: the YYYY-MM-DD the work happened (latest commit/edit of the group; for uncommitted work use today; for a material, its date).
 
-${SUGGESTION_RULES(existingTitles)}`;
+${SUGGESTION_RULES(existingTitles)}
+${STORY_SIZE_RULE}`;
 }
 
 export function feedPrompt(evidenceFile: string, date: string, existingTitles: string[], topics: FeedTopics = "briefing") {
@@ -78,7 +85,8 @@ ${MATERIALS_RULE}
 The repository has moved on since then: describe the state at that time, and check current files only to understand what a change did.
 workDate: the YYYY-MM-DD the work happened, between ${from} and ${to} (latest commit or material of the group).
 
-${SUGGESTION_RULES(existingTitles)}`;
+${SUGGESTION_RULES(existingTitles)}
+${STORY_SIZE_RULE}`;
 }
 
 export function sessionReviewPrompt(evidenceFile: string, from: string, to: string, existingTitles: string[]) {
@@ -98,7 +106,8 @@ Compare what you find with the existing suggestions, and put each finding in one
 - suggestions: a topic that no existing suggestion covers, whatever that suggestion's status. A dismissed suggestion is the developer's decision, so don't propose its topic again. Give session IDs in sessions. Failed experiments and changes of direction count as topics when a viewer could follow them.
 Most findings belong in covered. An empty list is fine.
 
-${SUGGESTION_RULES(existingTitles)}`;
+${SUGGESTION_RULES(existingTitles)}
+${STORY_SIZE_RULE}`;
 }
 
 export function storyDraftPrompt(evidenceFile: string, from: string, to: string, description: string, retelling: boolean) {
