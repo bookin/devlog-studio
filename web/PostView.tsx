@@ -187,8 +187,8 @@ function QuestionsStep(props: {
         ))}
       </div>
       <div className="materials-box">
-        <div className="label">Shot requests</div>
-        <ShotRequests postId={ep.id} materials={materials} busy={busy} run={run} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
+        <div className="label">Shots for the video</div>
+        <ShotRequests postId={ep.id} use="video" materials={materials} busy={busy} run={run} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
       </div>
       <div className="materials-box">
         <div className="label">Materials for this video</div>

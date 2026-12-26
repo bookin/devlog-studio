@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { SHOT_KIND_LABEL, SHOT_KINDS, type ShotKind, type ShotRequest, type ShotStatus } from "../shared/shots";
+import { SHOT_KIND_LABEL, SHOT_KINDS, SOCIAL_SHOT_KINDS, usedFor, type ShotKind, type ShotRequest, type ShotStatus, type ShotUse } from "../shared/shots";
 import type { Material } from "../shared/types";
 import { api, mediaUrl } from "./api";
 import { JOB_FINISHED } from "./JobDock";
@@ -8,19 +8,19 @@ import { MaterialThumb, UploadForm } from "./Materials";
 
 const BLANK = { kind: "beforeAfter" as ShotKind, title: "", instructions: "", before: "", after: "" };
 
-function RequestForm({ postId, onDone, onCancel }: { postId?: string; onDone: () => void; onCancel: () => void }) {
-  const [form, setForm] = useState(BLANK);
+function RequestForm({ postId, use, onDone, onCancel }: { postId?: string; use?: ShotUse; onDone: () => void; onCancel: () => void }) {
+  const [form, setForm] = useState(use === "social" ? { ...BLANK, kind: "image" as ShotKind } : BLANK);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true); setErr("");
-    try { await api("/api/shot-requests", "POST", { ...form, postId }); onDone(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+    try { await api("/api/shot-requests", "POST", { ...form, postId, use }); onDone(); } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
     <div className="materials-box">
-      <label>Shot
+      <label>{use === "social" ? "Picture" : "Shot"}
         <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as ShotKind })}>
-          {SHOT_KINDS.map((k) => <option key={k} value={k}>{SHOT_KIND_LABEL[k]}</option>)}
+          {(use === "social" ? SOCIAL_SHOT_KINDS : SHOT_KINDS).map((k) => <option key={k} value={k}>{SHOT_KIND_LABEL[k]}</option>)}
         </select>
       </label>
       <label>Title<input value={form.title} placeholder="The settings page on a phone" onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
@@ -55,7 +55,7 @@ function RequestCard({ r, materials, reload, onUploaded, run, busy }: { r: ShotR
   const commit = (ref?: string) => ref?.split(":")[1]?.slice(0, 7);
   return (
     <div className="materials-box shot-request">
-      <div><b>{r.title}</b> <span className="muted small">{[SHOT_KIND_LABEL[r.kind], r.before ? `${commit(r.before)} → ${commit(r.after) ?? "now"}` : commit(r.after), r.status === "open" ? "" : r.status === "done" ? "done" : "dismissed"].filter(Boolean).join(" · ")}</span></div>
+      <div><b>{r.title}</b> <span className="muted small">{[r.use === "social" ? (r.slide ? `Slide ${r.slide}` : "For the posts") : "", SHOT_KIND_LABEL[r.kind], r.before ? `${commit(r.before)} → ${commit(r.after) ?? "now"}` : commit(r.after), r.status === "open" ? "" : r.status === "done" ? "done" : "dismissed"].filter(Boolean).join(" · ")}</span></div>
       <p className="small">{r.instructions}</p>
       {r.note ? <p className="muted small">Note: {r.note}</p> : null}
       {got.length ? <div className="mgrid small">{got.map((m) => <MaterialThumb key={m.id} m={m} onClick={() => window.open(mediaUrl(m.key), "_blank")} />)}</div> : null}
@@ -83,12 +83,12 @@ function RequestCard({ r, materials, reload, onUploaded, run, busy }: { r: ShotR
   );
 }
 
-/** Captures to make: for one post, or for the whole project when no post is given. */
-export function ShotRequests({ postId, materials, onPropose, run, busy, onUploaded }: { postId?: string; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
+/** Pictures to make: for the video or the social posts of one post, or for the whole project when neither is given. */
+export function ShotRequests({ postId, use, materials, onPropose, run, busy, onUploaded }: { postId?: string; use?: ShotUse; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
   const [list, setList] = useState<ShotRequest[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
-  const load = useCallback(() => { api<ShotRequest[]>("/api/shot-requests").then((all) => { setList(all.filter((r) => !postId || r.postId === postId)); setErr(""); }, (e) => setErr((e as Error).message)); }, [postId]);
+  const load = useCallback(() => { api<ShotRequest[]>("/api/shot-requests").then((all) => { setList(all.filter((r) => (!postId || r.postId === postId) && (!use || usedFor(r, use)))); setErr(""); }, (e) => setErr((e as Error).message)); }, [postId, use]);
   useEffect(() => {
     load();
     // An agent hands files in from outside the app, so coming back to the page refreshes it.
@@ -97,16 +97,17 @@ export function ShotRequests({ postId, materials, onPropose, run, busy, onUpload
     return () => { removeEventListener(JOB_FINISHED, load); removeEventListener("focus", load); };
   }, [load]);
   const open = list?.filter((r) => r.status === "open") ?? [], closed = list?.filter((r) => r.status !== "open") ?? [];
+  if (use === "social") open.sort((a, b) => (a.slide ?? 0) - (b.slide ?? 0));
   const card = (r: ShotRequest) => <RequestCard key={r.id} r={r} materials={materials} reload={load} onUploaded={onUploaded} run={run} busy={busy} />;
   return (
     <>
-      <p className="muted small">Pictures and videos still to make. For a capture of the project, copy the request as a task for your coding agent: it makes the shot and hands it in here as a material. Codex draws an illustration right here.</p>
+      <p className="muted small">{use === "social" ? "One picture for the posts, or one for each slide of the carousel, vertical 4:5. For a screenshot, copy the request as a task for your coding agent: it hands the picture in here. Codex draws an illustration right here." : "Pictures and videos still to make. For a capture of the project, copy the request as a task for your coding agent: it makes the shot and hands it in here as a material. Codex draws an illustration right here."}</p>
       <div className="row">
-        {onPropose ? <Button variant="outline" disabled={busy} onClick={onPropose}>Suggest shots</Button> : null}
+        {onPropose ? <Button variant="outline" disabled={busy} onClick={onPropose}>{use === "social" ? "Suggest pictures" : "Suggest shots"}</Button> : null}
         <Button variant="outline" onClick={() => setAdding(!adding)}>New request</Button>
       </div>
       {err ? <div className="error">{err}</div> : null}
-      {adding ? <RequestForm postId={postId} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} /> : null}
+      {adding ? <RequestForm postId={postId} use={use} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} /> : null}
       {open.map(card)}
       {list && !open.length && !adding ? <p className="muted small">No open requests.</p> : null}
       {closed.length ? <details><summary>Done and dismissed ({closed.length})</summary>{closed.map(card)}</details> : null}

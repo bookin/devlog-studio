@@ -1,11 +1,11 @@
-import { readShotFields, SHOT_KIND_LABEL, type ShotFields, type ShotRequest, type ShotStatus } from "../shared/shots.js";
+import { readShotFields, SHOT_KIND_LABEL, usedFor, type ShotFields, type ShotRequest, type ShotStatus, type ShotUse } from "../shared/shots.js";
 import type { Post, Suggestion } from "../shared/types.js";
 import { config, type AgentKind } from "./config.js";
 import { projectId } from "./context.js";
-import { runAgent, SHOT_REQUESTS_SCHEMA } from "./agent.js";
+import { runAgent, SHOT_REQUESTS_SCHEMA, SOCIAL_PICTURES_SCHEMA } from "./agent.js";
 import { activeSources, commitRef, commitsByHash } from "./discovery.js";
 import { getProject } from "./projects.js";
-import { shotRequestsPrompt } from "./prompts.js";
+import { shotRequestsPrompt, socialPicturesPrompt } from "./prompts.js";
 import { getSuggestions, getValue, listMaterials, loadPost, newId, notFound, updateValue } from "./store.js";
 
 const KEY = "shotRequests";
@@ -73,35 +73,45 @@ export async function deleteShotRequest(pid: string, id: string) {
   await change(pid, (list) => list.filter((r) => r.id !== id));
 }
 
-/** Asks the agent which captures a post still needs, and stores them as open requests. */
-export async function proposeShotRequests(epId: string, log: (line: string) => void, agent?: AgentKind, write: typeof runAgent = runAgent) {
+/** Asks the agent what the video or the social posts of a post still need, and stores them as open requests. */
+export async function proposeShotRequests(epId: string, log: (line: string) => void, agent?: AgentKind, write: typeof runAgent = runAgent, use: ShotUse = "video") {
   const pid = projectId();
   const ep = await loadPost(pid, epId);
   const topics = await getSuggestions(pid, ep.suggestionIds);
-  const { have, requested } = await postPictures(ep, topics);
-  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: shotRequestsPrompt(ep, topics, have, requested), schema: SHOT_REQUESTS_SCHEMA, agent, log });
+  const { have, requested } = await postPictures(ep, topics, use);
+  const social = use === "social";
+  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: (social ? socialPicturesPrompt : shotRequestsPrompt)(ep, topics, have, requested), schema: social ? SOCIAL_PICTURES_SCHEMA : SHOT_REQUESTS_SCHEMA, agent, log });
   if (costUsd) log(`API-equivalent cost $${costUsd.toFixed(2)}`);
-  const added = await addProposedShots(epId, output.requests, log);
+  const added = await addProposedShots(epId, output.requests, log, use);
   if (!added) log("No new shots needed.");
 }
 
-/** What a post has to show already, and what was asked for before. */
-export async function postPictures(ep: Post, topics: Suggestion[]) {
+/** A picture for a slide that nobody made yet. It belongs to one carousel plan and goes when the texts are rewritten. */
+const planned = (r: ShotRequest) => usedFor(r, "social") && !!r.slide && !r.materialIds.length;
+
+/** Dismisses the pictures planned for the slides of an earlier carousel. They can be reopened. */
+export async function dropPlannedSlides(epId: string) {
+  await change(projectId(), (list) => list.map((r) => (r.postId === epId && r.status === "open" && planned(r) ? { ...r, status: "dismissed" } : r)));
+}
+
+/** What a post has to show already, and what was asked for before. A new carousel plan replaces the slides of the old one. */
+export async function postPictures(ep: Post, topics: Suggestion[], use: ShotUse, newPlan = false) {
   const pid = projectId();
   const ids = new Set([...ep.materialIds, ...topics.flatMap((s) => s.materialIds)]);
   return {
     have: (await listMaterials(pid)).filter((m) => ids.has(m.id)).map((m) => `${m.kind}: ${m.title} (${m.date})`),
-    requested: (await listShotRequests(pid)).filter((r) => r.postId === ep.id).map((r) => r.title),
+    requested: (await listShotRequests(pid)).filter((r) => r.postId === ep.id && usedFor(r, use) && !(newPlan && planned(r))).map((r) => `${r.slide ? `slide ${r.slide}: ` : ""}${r.title}`),
   };
 }
 
 /** Stores the requests an agent proposes for a post. One that can't be used or repeats a title is left out. */
-export async function addProposedShots(epId: string, requests: unknown[], log: (line: string) => void) {
+export async function addProposedShots(epId: string, requests: unknown[], log: (line: string) => void, use: ShotUse = "video") {
   const pid = projectId();
-  const titles = new Set((await listShotRequests(pid)).filter((r) => r.postId === epId).map((r) => r.title.toLowerCase()));
+  const titles = new Set((await listShotRequests(pid)).filter((r) => r.postId === epId && usedFor(r, use) && !(r.status === "dismissed" && planned(r))).map((r) => r.title.toLowerCase()));
   let added = 0;
   // The newest request comes first, so the most telling one is added last.
-  for (const raw of [...requests].reverse()) {
+  for (const item of [...requests].reverse()) {
+    const raw = { ...(item as object), use };
     const title = readShotFields(raw)?.title.toLowerCase();
     if (title && titles.has(title)) continue;
     try { await addShotRequest(pid, raw, epId); added++; if (title) titles.add(title); } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
@@ -133,7 +143,7 @@ Rules:
 - Don't change the working copies: no checkout, stash or worktree there. Take an older state with "git archive <commit>" into a temporary folder outside the project, run it from there, and delete the folder afterwards.
 - Don't open or copy files with secrets (.env, keys, certificates). Use test data, and keep names, addresses and other private data out of the picture.
 - ${r.kind === "beforeAfter" ? "Make both pictures the same way: same screen size, same place in the app, same data. Only the change may differ." : "Show the real project. Don't stage something it can't do."}
-${project.settings.workingLanguage === "ru" ? "- Write the titles, annotations and the note in Russian.\n" : ""}- Look at every capture before you hand it in. If the shot can't be made honestly, say why instead of making something up.
+${project.settings.workingLanguage === "ru" ? "- Write the titles, annotations and the note in Russian.\n" : ""}${r.use === "social" ? "- The picture is for a social feed, seen on a phone. Hand in a still picture, vertical 4:5, at least 1080 px wide. Crop to the part that matters rather than shrinking a whole page, add no text or frames, and never stretch it.\n" : ""}- Look at every capture before you hand it in. If the shot can't be made honestly, say why instead of making something up.
 - Stop the servers you started.
 
 Hand in each file on its own, with the day its state is from:

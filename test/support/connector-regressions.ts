@@ -697,7 +697,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
 
   await t.test("an illustration is generated for its request, a capture isn't", async () => {
     await store.savePost(pid, emptyPost("ep-draw", { suggestionIds: ["sug-shop"] }));
-    const drawing = await inProject(() => addShotRequest(pid, { kind: "illustration", title: "A quiet shop", instructions: "An empty street at dawn", after: "ignored" }, "ep-draw"));
+    const drawing = await inProject(() => addShotRequest(pid, { kind: "illustration", title: "A quiet shop", instructions: "An empty street at dawn", after: "ignored", use: "social" }, "ep-draw"));
     const capture = await inProject(() => addShotRequest(pid, { kind: "image", title: "The shop page", instructions: "Open it" }, "ep-draw"));
     assert.equal(drawing.after, undefined, "an illustration shows no commit");
     const file = path.join(os.tmpdir(), `drawing-${process.pid}.png`);
@@ -715,16 +715,17 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
 
   await t.test("social texts are written in both languages, and one that doesn't fit is shortened once", async () => {
     const set = (x: string) => ({ threads: { single: " One post. ", chain: ["Only part"] }, x: { single: x, chain: ["First", "Second"] }, telegram: "Channel post", instagram: { caption: "Caption", slides: ["The shop", ""] } });
-    const picture = (title: string, kind = "image") => ({ kind, title, instructions: "Show it", before: "", after: "" });
+    const picture = (title: string, kind = "image") => ({ kind, title, instructions: "Show it", before: "", after: "", slide: kind === "video" ? 2 : 0 });
     const prompts: string[] = [];
     const agent = (async ({ prompt }: { prompt: string }) => {
       prompts.push(prompt);
-      return { agent: "claude", output: prompts.length === 1 ? { ru: set("ж".repeat(300)), en: set("Fits"), pictures: [picture("The shop"), picture("the SHOP"), picture("A calm street", "illustration")] } : { texts: [{ id: "ru.x.single", text: "Короче" }, { id: "en.x.single", text: "Not asked for" }] } };
+      return { agent: "claude", output: prompts.length === 1 ? { ru: set("ж".repeat(300)), en: set("Fits"), pictures: [picture("The shop"), picture("the SHOP"), picture("A calm street", "illustration"), picture("The till", "video")] } : { texts: [{ id: "ru.x.single", text: "Короче" }, { id: "en.x.single", text: "Not asked for" }] } };
     }) as unknown as typeof runAgent;
     await store.savePost(pid, emptyPost("ep-social", { suggestionIds: ["sug-shop"] }));
     await inProject(() => writeSocialTexts("ep-social", "auto", () => {}, "claude", agent));
     const { texts } = (await store.loadPost(pid, "ep-social")).social!;
-    assert.equal((await inProject(() => listShotRequests(pid))).filter((r) => r.postId === "ep-social").length, 2, "suggested pictures become requests, a repeated title only once");
+const asked = async () => (await inProject(() => listShotRequests(pid))).filter((r) => r.postId === "ep-social").map((r) => [r.title, r.kind, r.use, r.slide, r.status]);
+    assert.deepEqual((await asked()).sort(), [["A calm street", "illustration", "social", undefined, "open"], ["The till", "image", "social", 2, "open"], ["the SHOP", "image", "social", undefined, "open"]], "a repeated title comes once, and a feed takes no video");
     assert.equal(prompts.length, 2);
     assert.match(prompts[0], /only when the story has more worth telling/);
     assert.equal(texts.ru.x.single, "Короче");
@@ -734,6 +735,14 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     prompts.length = 0;
     await inProject(() => writeSocialTexts("ep-social", "never", () => {}, "claude", (async () => ({ agent: "claude", output: { ru: set("a"), en: set("b") } })) as unknown as typeof runAgent));
     assert.deepEqual((await store.loadPost(pid, "ep-social")).social!.texts.en.x.chain, []);
+    assert.deepEqual((await asked()).filter((r) => r[4] === "dismissed").map((r) => r[0]), ["The till"], "new texts drop the slides planned for the old ones");
+    const till = (await inProject(() => listShotRequests(pid))).find((r) => r.title === "The till")!;
+    assert.match(await inProject(() => shotTask(pid, till.id)), /vertical 4:5/);
+    let prompt = "";
+    const pictures = (async (o: { prompt: string }) => { prompt = o.prompt; return { agent: "claude", output: { requests: [{ ...picture("The till"), slide: 1 }] } }; }) as unknown as typeof runAgent;
+    await inProject(() => proposeShotRequests("ep-social", () => {}, "claude", pictures, "social"));
+    assert.match(prompt, /Carousel:\n1\. The shop/);
+    assert.ok((await asked()).some((r) => r[0] === "The till" && r[3] === 1 && r[4] === "open"));
   });
 
   await t.test("an article exports to a folder, and a dependent links to it", async () => {

@@ -3,8 +3,12 @@
  * which an image generator draws.
  */
 export type ShotKind = "beforeAfter" | "image" | "video" | "illustration";
+/** What a request is for. The video needs shots that fit its format, a feed needs still pictures. */
+export type ShotUse = "video" | "social";
 export type ShotStatus = "open" | "done" | "dismissed";
 export const SHOT_KINDS: ShotKind[] = ["beforeAfter", "image", "video", "illustration"];
+/** Social posts take one picture or a carousel, so nothing that moves. */
+export const SOCIAL_SHOT_KINDS: ShotKind[] = ["image", "beforeAfter", "illustration"];
 export const SHOT_KIND_LABEL: Record<ShotKind, string> = { beforeAfter: "Before and after", image: "Screenshot", video: "Video", illustration: "Illustration" };
 
 export interface ShotFields {
@@ -15,6 +19,10 @@ export interface ShotFields {
   /** Commit references as "sourceId:hash". Empty means the current state of the project. */
   before?: string;
   after?: string;
+  /** Missing on a request for the video. */
+  use?: "social";
+  /** The slide of the Instagram carousel this picture is for, counted from 1. */
+  slide?: number;
 }
 export interface ShotRequest extends ShotFields {
   id: string;
@@ -32,7 +40,10 @@ export function readShotFields(raw: unknown): ShotFields | undefined {
   const text = (key: string) => (typeof o[key] === "string" ? (o[key] as string).trim() : "");
   const title = text("title"), instructions = text("instructions");
   if (!title || !instructions) return undefined;
-  const kind = SHOT_KINDS.find((k) => k === o.kind) ?? "image";
+  const social = o.use === "social";
+  const kind = (social ? SOCIAL_SHOT_KINDS : SHOT_KINDS).find((k) => k === o.kind) ?? "image";
+  const slide = social && Number.isInteger(o.slide) && (o.slide as number) > 0 ? (o.slide as number) : undefined;
   const before = kind === "beforeAfter" ? text("before") : "", after = kind === "illustration" ? "" : text("after");
-  return { kind, title, instructions, ...(before ? { before } : {}), ...(after ? { after } : {}) };
+  return { kind, title, instructions, ...(before ? { before } : {}), ...(after ? { after } : {}), ...(social ? { use: "social" as const } : {}), ...(slide ? { slide } : {}) };
 }
+export const usedFor = (r: Pick<ShotFields, "use">, use: ShotUse) => (r.use ?? "video") === use;

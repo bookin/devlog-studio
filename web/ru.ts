@@ -1373,4 +1373,12 @@ export const RU: Dictionary = {
   "{0} shot request(s) added.": "Новых заявок на картинки: {0}.",
   "No new shots needed.": "Новые картинки не нужны.",
   "Illustration added as a material.": "Иллюстрация добавлена в материалы.",
+  "{0} task running": "Выполняется задача: {0}",
+  "{0} tasks running": "Выполняется задач: {0}",
+  "Shots for the video": "Кадры для видео",
+  "Picture": "Картинка",
+  "For the posts": "Для постов",
+  "Suggest pictures": "Предложить картинки",
+  "Slide {0}": "Слайд {0}",
+  "One picture for the posts, or one for each slide of the carousel, vertical 4:5. For a screenshot, copy the request as a task for your coding agent: it hands the picture in here. Codex draws an illustration right here.": "Одна картинка для постов или по одной на каждый слайд карусели, вертикально 4:5. Для скриншота скопируйте заявку как задачу для агента: он сдаст картинку сюда. Иллюстрацию Codex рисует прямо здесь.",
 };

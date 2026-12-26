@@ -499,7 +499,7 @@ projectApi.get(
     };
   }),
 );
-projectApi.post("/posts/:id/shot-requests/propose", epJob("shotRequests", (req, log) => proposeShotRequests(param(req, "id"), log, agentOf(req))));
+projectApi.post("/posts/:id/shot-requests/propose", epJob("shotRequests", (req, log) => proposeShotRequests(param(req, "id"), log, agentOf(req), undefined, req.body?.use === "social" ? "social" : "video")));
 
 // ---------- social texts ----------
 projectApi.post("/posts/:id/social/write", epJob("socialTexts", (req, log) => {

@@ -1,3 +1,4 @@
+import type { ShotUse } from "../shared/shots.js";
 import { capturePromptRules } from "./capture/provider.js";
 import { getProject } from "./projects.js";
 import { promptGuidance } from "../shared/archetypes.js";
@@ -325,8 +326,8 @@ const CHAIN_RULE: Record<ChainChoice, string> = {
 };
 
 /** How the agent describes a picture it asks for. Used on its own and together with the social texts. */
-const PICTURE_RULES = `- kind beforeAfter: the same view before and after the change. Prefer it when a viewer can see the difference. before is the commit right before the work started, after the commit that finished it, each as sourceId:hash.
-- kind image or video: a capture of the real project. Use video only when movement is the point. before is an empty string. after is a commit, or an empty string for the current state.
+const pictureRules = (use: ShotUse) => `- kind beforeAfter: the same view before and after the change. Prefer it when a viewer can see the difference. before is the commit right before the work started, after the commit that finished it, each as sourceId:hash.
+- ${use === "social" ? "kind image: a screenshot" : "kind image or video: a capture"} of the real project.${use === "social" ? "" : " Use video only when movement is the point."} before is an empty string. after is a commit, or an empty string for the current state.
 - kind illustration: a picture drawn by an image generator, for an idea that no screen can show, such as a security problem or a saving. At most one, and only when no capture tells the story. It must never look like a screenshot, a chart or proof of something. before and after are empty strings. instructions describe the scene: subject, setting, mood, colours, without any text in the picture.
 - title: a short phrase that says what the picture shows.
 - instructions of a capture: the exact page or screen, the screen size, the state and data to set up, and what must be visible. Name the steps to get there, as found in the code. Each request is handed over alone, so never refer to another one.
@@ -337,11 +338,35 @@ ${materials.map((m) => `- ${m}`).join("\n") || "(nothing)"}
 Already requested:
 ${requested.map((t) => `- ${t}`).join("\n") || "(nothing)"}`;
 
-/** Asks which pictures and videos of the project a post still needs. */
+/** Which pictures a set of social posts takes: one for the feed, and those of the carousel. */
+const socialPictureRules = (have: string[], requested: string[]) => `These are pictures for a feed, not shots of the video: still, vertical 4:5, seen on a phone for a second.
+- slide 0: the one picture that goes with the posts on Threads, X and Telegram and opens the carousel. It must make sense without the text. At most one.
+- slide 1, 2, 3 and so on: the picture of that carousel slide. Request one for every slide that no available material can show, and don't request the first slide again when slide 0 serves it. Request none when there is no carousel.
+- Each picture shows one thing, large enough to read on a phone: a part of the screen rather than a whole desktop page. The slide's text is added later, so don't ask for it in the picture.
+- Return an empty list when the available material is enough.
+${pictureLists(have, requested)}
+${pictureRules("social")}`;
+
+/** Asks which pictures social posts still need, going by their texts and the carousel plan. */
+export function socialPicturesPrompt(ep: Post, suggestions: Suggestion[], materials: string[], requested: string[]) {
+  const set = ep.social?.texts.ru ?? ep.social?.texts.en;
+  return `${studio()}
+
+Decide which pictures the social posts about this work still need. Someone with the project at hand makes them from your request alone. Investigate the commits and files first.
+
+Topics:
+${topicBlock(suggestions)}
+
+${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}${set ? `The post:\n${set.threads.single || set.telegram}\n\nCarousel:\n${set.instagram.slides.map((t, i) => `${i + 1}. ${t}`).join("\n") || "(none, one picture is enough)"}\n` : "The posts aren't written yet, so there is no carousel. Request slide 0 only.\n"}
+Rules:
+${socialPictureRules(materials, requested)}`;
+}
+
+/** Asks which pictures and videos of the project a post's video still needs. */
 export function shotRequestsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], requested: string[]) {
   return `${studio()}
 
-Decide which pictures and videos this post still needs. Someone with the project at hand captures them from your request alone. Investigate the commits and files first.
+Decide which pictures and videos this post's video still needs. Someone with the project at hand captures them from your request alone. Investigate the commits and files first.
 
 Topics:
 ${topicBlock(suggestions)}
@@ -350,7 +375,7 @@ ${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}${pictureLists(materials,
 
 Rules:
 - At most 3 requests, the most telling first. An empty list is right when the available material tells the story.
-${PICTURE_RULES}`;
+${pictureRules("video")}`;
 }
 
 /** Texts for platforms where the developer posts by hand, in every language at once, with the pictures they still need. */
@@ -380,9 +405,8 @@ Per platform:
 - telegram: a post for a channel, in short paragraphs of plain text without markup. Stay within ${TELEGRAM_CAPTION_LIMIT} characters, so that it fits under a picture, unless the story needs more; never more than ${SOCIAL_LIMIT.telegram}.
 - instagram.caption: at most ${SOCIAL_LIMIT.instagram} characters, with the point in the first line and 3 to 5 fitting hashtags at the end. instagram.slides: a plan for a carousel of 3 to 7 slides. For each slide, say what it shows, naming a material from the list above when one fits, and the short text on it. Return an empty list when one picture is enough.
 
-pictures: what these posts still need to go with the texts, at most 3, the most telling first. A post works best with one strong picture, and a carousel needs one per slide. Return an empty list when the available material is enough.
-${pictureLists(pictures.have, pictures.requested)}
-${PICTURE_RULES}`;
+pictures: what these posts still need to go with the texts, following your plan in instagram.slides.
+${socialPictureRules(pictures.have, pictures.requested)}`;
 }
 
 /** Asks for shorter versions of the texts that don't fit their platform. */
@@ -409,7 +433,8 @@ Try to answer every question yourself before you hand it to the developer:
 - basis: where the answer comes from, in a few words, such as a commit, a file or a session's title and date.
 - When the evidence settles only part of it, answer that part and say in basis what is still open.
 - When only the developer can know it, such as a feeling, a plan or an opinion that no evidence shows, leave answer and basis empty. Never guess: the answer is used as a fact in what gets published.
-- Leave out a question whose answer is obvious from the topics.`;
+- Leave out a question whose answer is obvious from the topics.
+- Never ask what to include, cut or stress, or how to tell it. Those choices are yours; the developer changes them in the direction field.`;
 }
 
 export function scriptPrompt(ep: Post, suggestions: Suggestion[], format: Format, materials: string[], knownObjects: string[], coHostDiscloses = true) {

@@ -111,7 +111,7 @@ export function SocialStep({ ep, run, busy, reload, materials, epMaterials, onUp
             <div className="mgrid small">{epMaterials.map((m) => <MaterialThumb key={m.id} m={m} onClick={() => window.open(mediaUrl(m.key), "_blank")} />)}</div>
           </>
         ) : null}
-        <ShotRequests postId={ep.id} materials={materials} run={run} busy={busy} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
+        <ShotRequests postId={ep.id} use="social" materials={materials} run={run} busy={busy} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`, { use: "social" })} onUploaded={onUploaded} />
       </div>
     </div>
   );
