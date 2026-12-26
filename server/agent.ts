@@ -1,3 +1,4 @@
+import { SHOT_KINDS } from "../shared/shots.js";
 import { SOCIAL_LANGUAGES } from "../shared/social.js";
 import type { CaptureTarget } from "../shared/projects.js";
 import { getProject } from "./projects.js";
@@ -194,7 +195,7 @@ export const STORY_DRAFT_SCHEMA = obj({
 });
 
 export const QUESTIONS_SCHEMA = obj({
-  questions: { type: "array", items: obj({ question: str, why: str }) },
+  questions: { type: "array", items: obj({ question: str, why: str, answer: str, basis: str }) },
 });
 
 export const REVIEW_SCHEMA = obj({
@@ -240,11 +241,12 @@ const texts = { type: "array", items: { type: "string" } };
 const strictObject = (properties: Record<string, object>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 const CHAIN_TEXT = strictObject({ single: { type: "string" }, chain: texts });
 const SOCIAL_SET = strictObject({ threads: CHAIN_TEXT, x: CHAIN_TEXT, telegram: { type: "string" }, instagram: strictObject({ caption: { type: "string" }, slides: texts }) });
-export const SOCIAL_TEXTS_SCHEMA = strictObject(Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])));
-/** Captures to request for a post. Empty commit references mean the current state. */
-export const SHOT_REQUESTS_SCHEMA = strictObject({ requests: { type: "array", items: strictObject({
-  kind: { type: "string", enum: ["beforeAfter", "image", "video"] }, title: { type: "string" }, instructions: { type: "string" }, before: { type: "string" }, after: { type: "string" },
-}) } });
+/** Pictures to request for a post. Empty commit references mean the current state. */
+const SHOT_LIST = { type: "array", items: strictObject({
+  kind: { type: "string", enum: SHOT_KINDS }, title: { type: "string" }, instructions: { type: "string" }, before: { type: "string" }, after: { type: "string" },
+}) };
+export const SHOT_REQUESTS_SCHEMA = strictObject({ requests: SHOT_LIST });
+export const SOCIAL_TEXTS_SCHEMA = strictObject({ ...Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])), pictures: SHOT_LIST });
 export const SHORTER_TEXTS_SCHEMA = strictObject({ texts: { type: "array", items: strictObject({ id: { type: "string" }, text: { type: "string" } }) } });
 export const SOCIAL_TEXT_SCHEMA = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
 

@@ -241,7 +241,7 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
                 onWriteUp={(parts) => { draftFromDayForm.current = true; setStoryRequest(storyRequestAround(day, parts)); }}
               />
             ) : null}
-            <p className="muted small">Tick suggestions (or Ctrl+click a chip) to merge them, change them together or create a post.</p>
+            <p className="muted small">Select Start working to make a post from a suggestion. Tick several (or Ctrl+click a chip) to merge them, change them together or make one post of them.</p>
             {sideList.map((s) => (
               <SuggestionCard key={s.id} s={s} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => patch(s.id, b)} reload={reload} focused={s.id === focusId} canPopOut onRetell={() => retell(s)} />
             ))}
@@ -382,6 +382,7 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
             <th>Status</th>
             <th>Publish</th>
             <th>▣</th>
+            <th><span className="sr-only">Post</span></th>
           </tr>
         </thead>
         <tbody>
@@ -400,10 +401,11 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
                 <td>{s.status}</td>
                 <td className="nowrap">{s.publishDate ?? ""}</td>
                 <td>{s.materialIds.length || ""}</td>
+                <td className="nowrap">{open === s.id ? null : <WorkOnPost s={s} variant="outline" reload={reload} />}</td>
               </tr>
               {open === s.id ? (
                 <tr className="expanded">
-                  <td colSpan={9}>
+                  <td colSpan={10}>
                     <SuggestionCard s={s} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => onPatch(s.id, b)} reload={reload} startOpen onRetell={() => onRetell(s)} />
                   </td>
                 </tr>
@@ -550,6 +552,25 @@ function NotesPanel({ state, day, act }: { state: AppState; day: string | null; 
   );
 }
 
+/** Opens the post of a suggestion, and creates it first when there is none. */
+export function WorkOnPost({ s, before, reload, size = "sm", variant = "default" }: { s: Suggestion; before?: () => Promise<unknown>; reload: () => void; size?: "xs" | "sm" | "default"; variant?: "default" | "outline" }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (!s.postId && (s.status === "merged" || s.status === "dismissed")) return null;
+  const go = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (s.postId) { location.hash = projectHref(`/post/${s.postId}`); return; }
+    setBusy(true); setErr("");
+    try {
+      await before?.();
+      const post = await api<{ id: string }>("/api/posts", "POST", { suggestionIds: [s.id] });
+      reload();
+      location.hash = projectHref(`/post/${post.id}`);
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+  return <><Button size={size} variant={variant} disabled={busy} title={s.postId ? undefined : "Creates a post from this suggestion and opens it"} onClick={go}>{s.postId ? "Open post" : "Start working"}</Button>{err ? <span className="error small">{err}</span> : null}</>;
+}
+
 /**
  * A suggestion with all its fields. `inPost` shows it as a topic on its post's page: no selection box,
  * no status buttons and no link to the post.
@@ -617,11 +638,11 @@ export function SuggestionCard(props: {
       {s.possibleRepeatOf ? <div className="muted small">Shares commits with "{s.possibleRepeatOf}". Dismiss this one if it tells the same story.</div> : null}
       {s.mergedFrom ? <div className="muted small">Merged from {s.mergedFrom.length} suggestions</div> : null}
       <div className="row editor-actions">
-        <Button disabled={!dirty} onClick={() => onPatch({ ...draft, materialIds: s.materialIds })}>Save</Button>
+        {inPost ? null : <WorkOnPost s={s} size="default" reload={reload} before={dirty ? () => api(`/api/suggestions/${s.id}`, "PATCH", { ...draft, materialIds: s.materialIds }) : undefined} />}
+        <Button variant={inPost ? "default" : "outline"} disabled={!dirty} onClick={() => onPatch({ ...draft, materialIds: s.materialIds })}>Save</Button>
         {!inPost && s.status === "proposed" ? <Button variant="outline" onClick={() => onPatch({ status: "approved" })}>Approve</Button> : null}
         {inPost ? null : s.status !== "dismissed" ? <Button variant="outline" onClick={() => onPatch({ status: "dismissed" })}>Dismiss</Button> : <Button variant="outline" onClick={() => onPatch({ status: "proposed" })}>Restore</Button>}
         {onRetell && s.status !== "merged" ? <Button variant="outline" onClick={() => { setPoppedOut(false); onRetell(); }}>Tell it differently</Button> : null}
-        {!inPost && s.postId ? <a href={projectHref(`/post/${s.postId}`)}>Open post</a> : null}
       </div>
     </div>
   );
@@ -644,6 +665,7 @@ export function SuggestionCard(props: {
             {s.possibleRepeatOf ? <span className="tag" title={`Shares commits with "${s.possibleRepeatOf}"`}>May repeat</span> : null}
           </div>
         </div>
+        {!inPost && !open ? <WorkOnPost s={s} size="xs" variant="outline" reload={reload} /> : null}
         {canPopOut && open ? <PopOutButton onClick={() => setPoppedOut(true)} /> : null}
       </div>
       {s.hook && !startOpen ? <p className="hook">“{s.hook}”</p> : null}

@@ -25,8 +25,9 @@ function RequestForm({ postId, onDone, onCancel }: { postId?: string; onDone: ()
       </label>
       <label>Title<input value={form.title} placeholder="The settings page on a phone" onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
       <label>What to show<textarea rows={3} value={form.instructions} placeholder="Which page or screen, its size, and what must be visible" onChange={(e) => setForm({ ...form, instructions: e.target.value })} /></label>
+      {form.kind === "illustration" ? <p className="muted small">Describe the scene, not a screen: Codex draws it, and it is marked as generated.</p> : null}
       {form.kind === "beforeAfter" ? <label>Commit before the change<input value={form.before} placeholder="a1b2c3d" onChange={(e) => setForm({ ...form, before: e.target.value })} /></label> : null}
-      <label>{form.kind === "beforeAfter" ? "Commit after the change" : "Commit"} (optional)<input value={form.after} placeholder="Current state" onChange={(e) => setForm({ ...form, after: e.target.value })} /><span className="field-hint">A hash from the primary source, or sourceId:hash for another one.</span></label>
+      {form.kind === "illustration" ? null : <label>{form.kind === "beforeAfter" ? "Commit after the change" : "Commit"} (optional)<input value={form.after} placeholder="Current state" onChange={(e) => setForm({ ...form, after: e.target.value })} /><span className="field-hint">A hash from the primary source, or sourceId:hash for another one.</span></label>}
       {err ? <div className="error">{err}</div> : null}
       <div className="row">
         <Button disabled={busy || !form.title.trim() || !form.instructions.trim() || (form.kind === "beforeAfter" && !form.before.trim())} onClick={add}>Add request</Button>
@@ -36,7 +37,9 @@ function RequestForm({ postId, onDone, onCancel }: { postId?: string; onDone: ()
   );
 }
 
-function RequestCard({ r, materials, reload, onUploaded }: { r: ShotRequest; materials: Material[]; reload: () => void; onUploaded: () => void }) {
+type RunFn = (url: string, body?: object) => Promise<void>;
+
+function RequestCard({ r, materials, reload, onUploaded, run, busy }: { r: ShotRequest; materials: Material[]; reload: () => void; onUploaded: () => void; run?: RunFn; busy?: boolean }) {
   const [note, setNote] = useState("");
   const [task, setTask] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -59,7 +62,9 @@ function RequestCard({ r, materials, reload, onUploaded }: { r: ShotRequest; mat
       <div className="row">
         {r.status === "open" ? (
           <>
-            <Button variant="outline" size="sm" onClick={copyTask}>Copy task for agent</Button>
+            {r.kind === "illustration"
+              ? <Button variant="outline" size="sm" disabled={busy} title="Codex draws it, whichever agent writes the texts" onClick={() => void act(() => (run ? run(`/api/shot-requests/${r.id}/generate`) : api(`/api/shot-requests/${r.id}/generate`, "POST")))}>Generate with Codex</Button>
+              : <Button variant="outline" size="sm" onClick={copyTask}>Copy task for agent</Button>}
             <Button variant="outline" size="sm" onClick={() => setUploading(!uploading)}>Add files myself</Button>
             <Button variant="ghost" size="sm" onClick={() => setStatus("done")}>Mark done</Button>
             <Button variant="ghost" size="sm" onClick={() => setStatus("dismissed")}>Dismiss</Button>
@@ -79,7 +84,7 @@ function RequestCard({ r, materials, reload, onUploaded }: { r: ShotRequest; mat
 }
 
 /** Captures to make: for one post, or for the whole project when no post is given. */
-export function ShotRequests({ postId, materials, onPropose, busy, onUploaded }: { postId?: string; materials: Material[]; onPropose?: () => void; busy?: boolean; onUploaded: () => void }) {
+export function ShotRequests({ postId, materials, onPropose, run, busy, onUploaded }: { postId?: string; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
   const [list, setList] = useState<ShotRequest[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
@@ -92,10 +97,10 @@ export function ShotRequests({ postId, materials, onPropose, busy, onUploaded }:
     return () => { removeEventListener(JOB_FINISHED, load); removeEventListener("focus", load); };
   }, [load]);
   const open = list?.filter((r) => r.status === "open") ?? [], closed = list?.filter((r) => r.status !== "open") ?? [];
-  const card = (r: ShotRequest) => <RequestCard key={r.id} r={r} materials={materials} reload={load} onUploaded={onUploaded} />;
+  const card = (r: ShotRequest) => <RequestCard key={r.id} r={r} materials={materials} reload={load} onUploaded={onUploaded} run={run} busy={busy} />;
   return (
     <>
-      <p className="muted small">Pictures and videos still to capture, such as a page before and after a change. Copy a request as a task for your coding agent: it captures the shot and hands it in here as a material.</p>
+      <p className="muted small">Pictures and videos still to make. For a capture of the project, copy the request as a task for your coding agent: it makes the shot and hands it in here as a material. Codex draws an illustration right here.</p>
       <div className="row">
         {onPropose ? <Button variant="outline" disabled={busy} onClick={onPropose}>Suggest shots</Button> : null}
         <Button variant="outline" onClick={() => setAdding(!adding)}>New request</Button>

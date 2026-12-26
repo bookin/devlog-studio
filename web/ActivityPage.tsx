@@ -190,7 +190,7 @@ export function ActivityPage() {
         <label className="inline-field">From<input type="date" value={fromInput} onChange={(e) => { setFromInput(e.target.value); if (/^(19|20)\d\d-/.test(e.target.value)) setFrom(e.target.value); }} onBlur={() => setFromInput(from)} /></label>
         <Button disabled={jobs.running} onClick={() => act(() => jobs.start("/api/activity/sync", { from }))}>Refresh activity</Button>
       </div>
-      <p className="muted small">Commits from the project's Sources, notes and materials are always here. Turn on AI sessions, GitHub and Forgejo under Project settings &gt; Connected activity. Reading sessions stays on this computer and sends nothing. Summarize and Review with sessions send them to the selected agent.</p>
+      <p className="muted small">Commits from the project's Sources, notes and materials are always here. Turn on AI sessions, GitHub and Forgejo under Project settings &gt; Connected activity. Reading sessions stays on this computer and sends nothing. Summarize, Review with sessions and a post's questions send them to the selected agent.</p>
       {err ? <div className="error">{err}</div> : null}
       {!days.length ? <p className="muted">{excludedCount ? "Everything recorded for this period is excluded." : "Nothing recorded for this period yet. Select Refresh activity."}</p> : null}
       {days.map(({ date, threads, byId }) => (

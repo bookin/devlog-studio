@@ -13,6 +13,7 @@ import { activeSources, commitRef, latestSnapshotTime, collectCommitsBetween, un
 import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, SOCIAL_TEXTS_SCHEMA, SHORTER_TEXTS_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
 import { articlePrompt, articleReviewPrompt, socialTextPrompt, socialTextsPrompt, shorterTextsPrompt, backfillPrompt, sessionReviewPrompt, dialogueReviewPrompt, discoveryPrompt, feedPrompt, fixClaimsPrompt, questionsPrompt, reviewPrompt, storyDraftPrompt, verifyPrompt } from "./prompts.js";
 import { answersOf, assertCoHostVerified, evidenceSnapshot, scriptFingerprint, verificationFingerprint, verificationResult, type VerifiedClaim } from "./verification.js";
+import { addProposedShots, postPictures } from "./shots.js";
 import { activityContext, listRecords } from "./ingress/sync.js";
 import { feedContext, type FeedDetail } from "./ingress/feeds.js";
 import type { ActivityRecord } from "../shared/activity.js";
@@ -680,23 +681,39 @@ async function withFeeds(prompt: string, ep: Pick<Post, "suggestionIds">) {
   return feeds ? `${prompt}\n\n${feeds}` : prompt;
 }
 
-export async function askQuestions(epId: string, log: Log, agent?: AgentKind) {
+const QUESTION_SESSION_DAYS = 7;
+const daysBefore = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - days); return localDate(d); };
+/** The sessions linked to a post's topics, and those of the days before each topic was finished. */
+async function sessionsBehind(sugs: Suggestion[]) {
+  const linked = new Set(sugs.flatMap((s) => s.sources.sessions ?? []));
+  const spans = sugs.map((s) => ({ from: daysBefore(s.workDate, QUESTION_SESSION_DAYS), to: s.workDate }));
+  return (await listRecords(projectId())).filter((r) => r.kind === "session" && r.visibility !== "excluded" && (linked.has(r.id) || spans.some((d) => r.date >= d.from && r.date <= d.to)));
+}
+
+/** Has the agent ask what the post needs to know and answer what the evidence shows. The rest is left to the developer. */
+export async function askQuestions(epId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const ep = await loadPost(projectId(), epId);
+  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sessions = await sessionsBehind(sugs);
+  const runId = newId("run");
   const mats = await materialsForAgent(await episodeMaterials(ep));
-  const { output, costUsd } = await runAgent<{ questions: Array<{ question: string; why: string }> }>({
-    prompt: await withFeeds(questionsPrompt(ep, await getSuggestions(projectId(), ep.suggestionIds), mats.lines), ep),
+  const { output, costUsd } = await write<{ questions: Array<{ question: string; why: string; answer: string; basis: string }> }>({
+    prompt: await withFeeds(questionsPrompt(ep, sugs, mats.lines, sessions.length ? writeEvidence(runId, { sessions: sessions.map(sessionFacts) }) : undefined), ep),
     schema: QUESTIONS_SCHEMA,
     images: mats.images,
     agent,
     log,
   });
   logCost(log, costUsd);
-  await saveRun(projectId(), newId("run"), "questions", { postId: epId }, output);
+  await saveRun(projectId(), runId, "questions", { postId: epId }, output);
   await updatePost(projectId(), epId, (e) => {
     const answered = e.questions.filter((q) => q.answer.trim());
-    e.questions = [...answered, ...output.questions.map((q) => ({ id: newId("q"), question: q.question, why: q.why, answer: "" }))];
+    e.questions = [...answered, ...output.questions.map((q) => {
+      const answer = (q.answer ?? "").trim();
+      return { id: newId("q"), question: q.question, why: q.why, answer, ...(answer ? { answeredBy: "agent" as const, basis: (q.basis ?? "").trim() || undefined } : {}) };
+    })];
   });
-  log(`${output.questions.length} question(s).`);
+  log(`${output.questions.length} question(s), ${output.questions.filter((q) => q.answer?.trim()).length} answered by the agent.`);
 }
 
 /** Scene object paths for names that appear in the topics' commits and files; empty when Unity is not reachable. */
@@ -873,7 +890,7 @@ export async function writeSocialTexts(epId: string, chains: ChainChoice, log: L
   const sugs = await getSuggestions(projectId(), ep.suggestionIds);
   const mats = await materialsForAgent(await episodeMaterials(ep));
   const { output, costUsd } = await write<Record<string, unknown>>({
-    prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains),
+    prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains, await postPictures(ep, sugs)),
     schema: SOCIAL_TEXTS_SCHEMA, images: mats.images, agent, log,
   });
   logCost(log, costUsd);
@@ -896,6 +913,7 @@ export async function writeSocialTexts(epId: string, chains: ChainChoice, log: L
     for (const p of tooLong(texts)) log(`Still too long: ${p.id}, ${socialLength(p.platform, p.text)} of ${SOCIAL_LIMIT[p.platform]} characters.`);
   }
   await updatePost(projectId(), epId, (e) => { e.social = { writtenAt: new Date().toISOString(), texts }; });
+  await addProposedShots(epId, Array.isArray(output.pictures) ? output.pictures : [], log);
   log("Social texts written.");
 }
 

@@ -1,4 +1,5 @@
 import { readShotFields, SHOT_KIND_LABEL, type ShotFields, type ShotRequest, type ShotStatus } from "../shared/shots.js";
+import type { Post, Suggestion } from "../shared/types.js";
 import { config, type AgentKind } from "./config.js";
 import { projectId } from "./context.js";
 import { runAgent, SHOT_REQUESTS_SCHEMA } from "./agent.js";
@@ -77,17 +78,36 @@ export async function proposeShotRequests(epId: string, log: (line: string) => v
   const pid = projectId();
   const ep = await loadPost(pid, epId);
   const topics = await getSuggestions(pid, ep.suggestionIds);
-  const existing = (await listShotRequests(pid)).filter((r) => r.postId === epId);
-  const ids = new Set([...ep.materialIds, ...topics.flatMap((s) => s.materialIds)]);
-  const have = (await listMaterials(pid)).filter((m) => ids.has(m.id)).map((m) => `${m.kind}: ${m.title} (${m.date})`);
-  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: shotRequestsPrompt(ep, topics, have, existing.map((r) => r.title)), schema: SHOT_REQUESTS_SCHEMA, agent, log });
+  const { have, requested } = await postPictures(ep, topics);
+  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: shotRequestsPrompt(ep, topics, have, requested), schema: SHOT_REQUESTS_SCHEMA, agent, log });
   if (costUsd) log(`API-equivalent cost $${costUsd.toFixed(2)}`);
+  const added = await addProposedShots(epId, output.requests, log);
+  if (!added) log("No new shots needed.");
+}
+
+/** What a post has to show already, and what was asked for before. */
+export async function postPictures(ep: Post, topics: Suggestion[]) {
+  const pid = projectId();
+  const ids = new Set([...ep.materialIds, ...topics.flatMap((s) => s.materialIds)]);
+  return {
+    have: (await listMaterials(pid)).filter((m) => ids.has(m.id)).map((m) => `${m.kind}: ${m.title} (${m.date})`),
+    requested: (await listShotRequests(pid)).filter((r) => r.postId === ep.id).map((r) => r.title),
+  };
+}
+
+/** Stores the requests an agent proposes for a post. One that can't be used or repeats a title is left out. */
+export async function addProposedShots(epId: string, requests: unknown[], log: (line: string) => void) {
+  const pid = projectId();
+  const titles = new Set((await listShotRequests(pid)).filter((r) => r.postId === epId).map((r) => r.title.toLowerCase()));
   let added = 0;
   // The newest request comes first, so the most telling one is added last.
-  for (const raw of [...output.requests].reverse()) {
-    try { await addShotRequest(pid, raw, epId); added++; } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
+  for (const raw of [...requests].reverse()) {
+    const title = readShotFields(raw)?.title.toLowerCase();
+    if (title && titles.has(title)) continue;
+    try { await addShotRequest(pid, raw, epId); added++; if (title) titles.add(title); } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
   }
-  log(added ? `${added} shot request(s) added.` : "No new shots needed.");
+  if (added) log(`${added} shot request(s) added.`);
+  return added;
 }
 
 const pathOf = (ref: string) => {

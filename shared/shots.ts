@@ -1,8 +1,11 @@
-/** A picture or video the developer wants captured from the project, for someone with the project at hand to make. */
-export type ShotKind = "beforeAfter" | "image" | "video";
+/**
+ * A picture or video a post still needs. Someone with the project at hand captures it, except an illustration,
+ * which an image generator draws.
+ */
+export type ShotKind = "beforeAfter" | "image" | "video" | "illustration";
 export type ShotStatus = "open" | "done" | "dismissed";
-export const SHOT_KINDS: ShotKind[] = ["beforeAfter", "image", "video"];
-export const SHOT_KIND_LABEL: Record<ShotKind, string> = { beforeAfter: "Before and after", image: "Screenshot", video: "Video" };
+export const SHOT_KINDS: ShotKind[] = ["beforeAfter", "image", "video", "illustration"];
+export const SHOT_KIND_LABEL: Record<ShotKind, string> = { beforeAfter: "Before and after", image: "Screenshot", video: "Video", illustration: "Illustration" };
 
 export interface ShotFields {
   kind: ShotKind;
@@ -30,6 +33,6 @@ export function readShotFields(raw: unknown): ShotFields | undefined {
   const title = text("title"), instructions = text("instructions");
   if (!title || !instructions) return undefined;
   const kind = SHOT_KINDS.find((k) => k === o.kind) ?? "image";
-  const before = kind === "beforeAfter" ? text("before") : "", after = text("after");
+  const before = kind === "beforeAfter" ? text("before") : "", after = kind === "illustration" ? "" : text("after");
   return { kind, title, instructions, ...(before ? { before } : {}), ...(after ? { after } : {}) };
 }

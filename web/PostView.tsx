@@ -76,7 +76,7 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
       const first = e.outputs.find((o): o is Format => o !== "article") ?? "portrait";
       setFormat(first);
       const stage = outputStage(e, first);
-      setStep(stage === "questions" ? "Questions" : stage === "script" || stage === "capture" ? "Script & shots" : stage === "preview" ? "Preview" : stage === "narrated" ? "Narration" : "Final");
+      setStep(stage === "questions" ? (e.social ? "Social" : "Questions") : stage === "script" || stage === "capture" ? "Script & shots" : stage === "preview" ? "Preview" : stage === "narrated" ? "Narration" : "Final");
     }, (e) => setErr(e.message));
     api<{ agent: { default: "claude" | "codex" } }>("/api/settings").then((s) => setAgent(s.agent.default));
   }, [load]);
@@ -148,13 +148,13 @@ The post is deleted${lost.length ? `, with its ${lost.join(", ")}` : ""}. Its su
       </div>
       {err ? <div className="error">{err}</div> : null}
 
-      {step === "Questions" ? <QuestionsStep ep={ep} setEp={setEp} save={save} run={run} busy={jobs.running} next={() => setStep("Script & shots")} materials={materials} epMaterials={epMaterials} onUploaded={() => { onChange(); load(); }} topics={ep.suggestionIds.map((sid) => suggestions.find((s) => s.id === sid)).filter((s): s is Suggestion => !!s)} onPatchTopic={async (sid, body) => { setErr(""); try { await api(`/api/suggestions/${sid}`, "PATCH", body); onChange(); loadMaterials(); } catch (e) { setErr((e as Error).message); } }} /> : null}
+      {step === "Questions" ? <QuestionsStep ep={ep} setEp={setEp} save={save} run={run} busy={jobs.running} next={setStep} materials={materials} epMaterials={epMaterials} onUploaded={() => { onChange(); load(); }} topics={ep.suggestionIds.map((sid) => suggestions.find((s) => s.id === sid)).filter((s): s is Suggestion => !!s)} onPatchTopic={async (sid, body) => { setErr(""); try { await api(`/api/suggestions/${sid}`, "PATCH", body); onChange(); loadMaterials(); } catch (e) { setErr((e as Error).message); } }} /> : null}
       {step === "Script & shots" ? <ScriptStep key={format} ep={ep} format={format} epMaterials={epMaterials} allMaterials={materials} run={run} busy={jobs.running} reload={load} /> : null}
       {step === "Preview" ? <PreviewStep ep={ep} format={format} run={run} busy={jobs.running} narrated={false} /> : null}
       {step === "Narration" ? <NarrationStep ep={ep} format={format} run={run} busy={jobs.running} /> : null}
       {step === "Final" ? <FinalStep ep={ep} format={format} run={run} busy={jobs.running} reload={load} /> : null}
       {step === "Article" ? <ArticleStep ep={ep} run={run} busy={jobs.running} reload={load} /> : null}
-      {step === "Social" ? <SocialStep ep={ep} run={run} busy={jobs.running} reload={load} /> : null}
+      {step === "Social" ? <SocialStep ep={ep} run={run} busy={jobs.running} reload={load} materials={materials} epMaterials={epMaterials} onUploaded={() => { onChange(); load(); }} /> : null}
       {step === "Publish" ? <PublishStep ep={ep} run={run} busy={jobs.running} /> : null}
     </div>
   );
@@ -168,7 +168,7 @@ function QuestionsStep(props: {
   save: (b: Partial<Post>) => Promise<void>;
   run: RunFn;
   busy: boolean;
-  next: () => void;
+  next: (step: Step) => void;
   materials: Material[];
   epMaterials: Material[];
   onUploaded: () => void;
@@ -188,7 +188,7 @@ function QuestionsStep(props: {
       </div>
       <div className="materials-box">
         <div className="label">Shot requests</div>
-        <ShotRequests postId={ep.id} materials={materials} busy={busy} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
+        <ShotRequests postId={ep.id} materials={materials} busy={busy} run={run} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
       </div>
       <div className="materials-box">
         <div className="label">Materials for this video</div>
@@ -212,9 +212,10 @@ function QuestionsStep(props: {
       </label>
       <div className="row">
         <Button disabled={busy} onClick={() => run(`/api/posts/${ep.id}/questions`)}>
-          {ep.questions.length ? "Ask more questions" : "Let the agent research and ask questions"}
+          {ep.questions.length ? "Ask more questions" : "Let the agent research, ask and answer"}
         </Button>
-        <Button variant="outline" onClick={next}>Skip to script</Button>
+        <Button variant="outline" onClick={() => next("Social")}>Go to social texts</Button>
+        <Button variant="outline" onClick={() => next("Script & shots")}>Skip to script</Button>
       </div>
       <PresentationChoice ep={ep} setEp={setEp} />
       {ep.questions.map((q, i) => (
@@ -222,19 +223,27 @@ function QuestionsStep(props: {
           <div className="q">{q.question}</div>
           {q.why ? <div className="muted small">{q.why}</div> : null}
           <textarea
-            rows={2}
+            rows={q.answer.length > 160 ? 4 : 2}
+            placeholder="Only you know this one. Leave it empty to do without."
             value={q.answer}
             onChange={(e) => {
               const questions = [...ep.questions];
-              questions[i] = { ...q, answer: e.target.value };
+              questions[i] = { id: q.id, question: q.question, why: q.why, answer: e.target.value };
               setEp({ ...ep, questions });
             }}
             onBlur={() => save({ questions: ep.questions })}
           />
+          {q.answeredBy === "agent" ? <div className="muted small"><span className="tag">Agent's answer</span> {q.basis ? <span>{q.basis}</span> : null}</div> : null}
         </div>
       ))}
       {ep.questions.length ? (
-        <Button onClick={async () => { await save({ questions: ep.questions }); next(); }}>Save answers and continue</Button>
+        <>
+          <p className="muted small">Texts and scripts use these answers as facts, so correct what isn't right. Unanswered questions are left out.</p>
+          <div className="row">
+            <Button onClick={async () => { await save({ questions: ep.questions }); next("Social"); }}>Save and go to social texts</Button>
+            <Button variant="outline" onClick={async () => { await save({ questions: ep.questions }); next("Script & shots"); }}>Save and go to script</Button>
+          </div>
+        </>
       ) : null}
     </div>
   );

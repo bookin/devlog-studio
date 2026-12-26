@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SegTabs } from "@/components/seg-tabs";
-import { api } from "./api";
+import { api, mediaUrl } from "./api";
+import { MaterialThumb } from "./Materials";
+import { ShotRequests } from "./ShotRequests";
 import { LANGUAGE_LABEL, SOCIAL_LANGUAGES, SOCIAL_LIMIT, socialLength, TELEGRAM_CAPTION_LIMIT, type ChainChoice, type ChainText, type SocialLanguage, type SocialPlatform, type SocialSet, type SocialTexts } from "../shared/social";
-import type { Post } from "../shared/types";
+import type { Material, Post } from "../shared/types";
 
 type RunFn = (url: string, body?: object) => Promise<void>;
 
@@ -49,7 +51,7 @@ function ChainCard({ title, platform, value, onChange }: { title: string; platfo
 }
 
 /** Texts for Threads, X, Telegram and Instagram. The developer copies and posts them. */
-export function SocialStep({ ep, run, busy, reload }: { ep: Post; run: RunFn; busy: boolean; reload: () => Promise<Post> }) {
+export function SocialStep({ ep, run, busy, reload, materials, epMaterials, onUploaded }: { ep: Post; run: RunFn; busy: boolean; reload: () => Promise<Post>; materials: Material[]; epMaterials: Material[]; onUploaded: () => void }) {
   const [texts, setTexts] = useState<SocialTexts["texts"] | undefined>(ep.social?.texts);
   const [dirty, setDirty] = useState(false);
   const [lang, setLang] = useState<SocialLanguage>("ru");
@@ -81,7 +83,7 @@ export function SocialStep({ ep, run, busy, reload }: { ep: Post; run: RunFn; bu
         {texts ? <div className="article-view"><SegTabs value={lang} onChange={setLang} items={SOCIAL_LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_LABEL[l] }))} /></div> : null}
       </div>
       {err ? <div className="error">{err}</div> : null}
-      {!t ? <p className="muted">No texts yet. The agent writes them in Russian and English from this post's topics, answers and materials. You copy and post them yourself, so no account is needed.</p> : (
+      {!t ? <p className="muted">No texts yet. The agent writes them in Russian and English from this post's topics, answers and materials. It also suggests pictures to go with them. You copy and post them yourself, so no account is needed.</p> : (
         <>
           <ChainCard key={`threads-${lang}`} title="Threads" platform="threads" value={t.threads} onChange={(threads) => set({ threads })} />
           <ChainCard key={`x-${lang}`} title="X (Twitter)" platform="x" value={t.x} onChange={(x) => set({ x })} />
@@ -101,6 +103,16 @@ export function SocialStep({ ep, run, busy, reload }: { ep: Post; run: RunFn; bu
           </div>
         </>
       )}
+      <div className="materials-box">
+        <div className="label">Pictures for these posts</div>
+        {epMaterials.length ? (
+          <>
+            <p className="muted small">Ready to use. Click one to open the full size and save it.</p>
+            <div className="mgrid small">{epMaterials.map((m) => <MaterialThumb key={m.id} m={m} onClick={() => window.open(mediaUrl(m.key), "_blank")} />)}</div>
+          </>
+        ) : null}
+        <ShotRequests postId={ep.id} materials={materials} run={run} busy={busy} onPropose={() => void run(`/api/posts/${ep.id}/shot-requests/propose`)} onUploaded={onUploaded} />
+      </div>
     </div>
   );
 }

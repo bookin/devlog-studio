@@ -324,32 +324,37 @@ const CHAIN_RULE: Record<ChainChoice, string> = {
   never: "chain: always an empty list.",
 };
 
-/** Texts for platforms where the developer posts by hand, in every language at once. */
+/** How the agent describes a picture it asks for. Used on its own and together with the social texts. */
+const PICTURE_RULES = `- kind beforeAfter: the same view before and after the change. Prefer it when a viewer can see the difference. before is the commit right before the work started, after the commit that finished it, each as sourceId:hash.
+- kind image or video: a capture of the real project. Use video only when movement is the point. before is an empty string. after is a commit, or an empty string for the current state.
+- kind illustration: a picture drawn by an image generator, for an idea that no screen can show, such as a security problem or a saving. At most one, and only when no capture tells the story. It must never look like a screenshot, a chart or proof of something. before and after are empty strings. instructions describe the scene: subject, setting, mood, colours, without any text in the picture.
+- title: a short phrase that says what the picture shows.
+- instructions of a capture: the exact page or screen, the screen size, the state and data to set up, and what must be visible. Name the steps to get there, as found in the code. Each request is handed over alone, so never refer to another one.
+- Request only what the project can show on this computer without private data, real accounts or paid services.
+- Never quote secrets or describe security weaknesses.`;
+const pictureLists = (materials: string[], requested: string[]) => `Already available:
+${materials.map((m) => `- ${m}`).join("\n") || "(nothing)"}
+Already requested:
+${requested.map((t) => `- ${t}`).join("\n") || "(nothing)"}`;
+
 /** Asks which pictures and videos of the project a post still needs. */
 export function shotRequestsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], requested: string[]) {
   return `${studio()}
 
-Decide which captures of the project this post still needs. Someone with the project at hand makes them from your request alone. Investigate the commits and files first.
+Decide which pictures and videos this post still needs. Someone with the project at hand captures them from your request alone. Investigate the commits and files first.
 
 Topics:
 ${topicBlock(suggestions)}
 
-${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}Already available:
-${materials.map((m) => `- ${m}`).join("\n") || "(nothing)"}
-Already requested:
-${requested.map((t) => `- ${t}`).join("\n") || "(nothing)"}
+${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}${pictureLists(materials, requested)}
 
 Rules:
 - At most 3 requests, the most telling first. An empty list is right when the available material tells the story.
-- kind beforeAfter: the same view before and after the change. Prefer it when a viewer can see the difference. before is the commit right before the work started, after the commit that finished it, each as sourceId:hash.
-- kind image or video: use video only when movement is the point. before is an empty string. after is a commit, or an empty string for the current state.
-- title: a short phrase that says what the capture shows.
-- instructions: the exact page or screen, the screen size, the state and data to set up, and what must be visible. Name the steps to get there, as found in the code. Each request is handed over alone, so never refer to another one.
-- Request only what the project can show on this computer without private data, real accounts or paid services.
-- Never quote secrets or describe security weaknesses.`;
+${PICTURE_RULES}`;
 }
 
-export function socialTextsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], activity: string, chains: ChainChoice) {
+/** Texts for platforms where the developer posts by hand, in every language at once, with the pictures they still need. */
+export function socialTextsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], activity: string, chains: ChainChoice, pictures: { have: string[]; requested: string[] } = { have: [], requested: [] }) {
   const qa = ep.questions.filter((q) => q.answer.trim()).map((q) => `Q: ${q.question}\nA: ${q.answer}`).join("\n\n");
   return `${studio()}
 
@@ -373,7 +378,11 @@ Per platform:
 - x.single: one post, complete on its own, at most ${SOCIAL_LIMIT.x} characters; aim for 230 or fewer.
 - threads.chain and x.chain, each part within the same limit. ${CHAIN_RULE[chains]} The first part must make sense and be worth reading without the rest. Each reply adds something new. Don't number the parts or announce that more follows. Decide for each platform on its own.
 - telegram: a post for a channel, in short paragraphs of plain text without markup. Stay within ${TELEGRAM_CAPTION_LIMIT} characters, so that it fits under a picture, unless the story needs more; never more than ${SOCIAL_LIMIT.telegram}.
-- instagram.caption: at most ${SOCIAL_LIMIT.instagram} characters, with the point in the first line and 3 to 5 fitting hashtags at the end. instagram.slides: a plan for a carousel of 3 to 7 slides. For each slide, say what it shows, naming a material from the list above when one fits, and the short text on it. Return an empty list when one picture is enough.`;
+- instagram.caption: at most ${SOCIAL_LIMIT.instagram} characters, with the point in the first line and 3 to 5 fitting hashtags at the end. instagram.slides: a plan for a carousel of 3 to 7 slides. For each slide, say what it shows, naming a material from the list above when one fits, and the short text on it. Return an empty list when one picture is enough.
+
+pictures: what these posts still need to go with the texts, at most 3, the most telling first. A post works best with one strong picture, and a carousel needs one per slide. Return an empty list when the available material is enough.
+${pictureLists(pictures.have, pictures.requested)}
+${PICTURE_RULES}`;
 }
 
 /** Asks for shorter versions of the texts that don't fit their platform. */
@@ -383,7 +392,8 @@ export function shorterTextsPrompt(pieces: SocialPiece[]) {
 ${pieces.map((p) => `[${p.id}] ${socialLength(p.platform, p.text)} characters now, at most ${Math.floor(SOCIAL_LIMIT[p.platform] * 0.9)} allowed:\n${p.text}`).join("\n\n")}`;
 }
 
-export function questionsPrompt(ep: Post, suggestions: Suggestion[], materials: string[]) {
+export function questionsPrompt(ep: Post, suggestions: Suggestion[], materials: string[], evidenceFile?: string) {
+  const known = ep.questions.map((q) => `- ${q.question}${q.answer.trim() ? "" : " (no answer yet)"}`).join("\n");
   return `${studio()}
 
 The developer selected these topics for a post (${ep.outputs.join(" and ")}):
@@ -391,8 +401,15 @@ The developer selected these topics for a post (${ep.outputs.join(" and ")}):
 ${topicBlock(suggestions)}
 
 ${materialBlock(materials)}${ep.brief ? `Developer direction: ${ep.brief}\n` : ""}
-Investigate the commits and files as needed. Then ask the developer the questions you need answered to write an accurate, engaging script: motivation, what was hard, what the audience will notice, what to show, what is still unfinished and must not be promised, the story behind materials whose annotation leaves it open, and anything you could not determine from the repository.
-Ask at most 6 questions, most important first. Each question must be answerable in one or two sentences. "why" explains in a few words what the answer will change in the video.`;
+${evidenceFile ? `The developer's work sessions with coding agents around this work are in this JSON file: ${evidenceFile}\nTheir prompts show in the developer's own words what they wanted, what bothered them, what failed and why a direction changed. A prompt is a request, not a result.\n` : ""}${known ? `Asked before. Don't repeat an answered question; one without an answer you may ask again:\n${known}\n` : ""}Investigate the commits, files and sessions. Then list the questions whose answers make an accurate, engaging post: motivation, what was hard, what the audience will notice, what to show, what is still unfinished and must not be promised, the story behind materials whose annotation leaves it open, and anything you could not determine from the repository.
+At most 6 questions, most important first. Each question must be answerable in one or two sentences. "why" explains in a few words what the answer will change in the post.
+
+Try to answer every question yourself before you hand it to the developer:
+- answer: one to three sentences in the developer's voice, from what the commits, code, notes, materials and sessions show. Put a prompt in your own words, and leave out private data.
+- basis: where the answer comes from, in a few words, such as a commit, a file or a session's title and date.
+- When the evidence settles only part of it, answer that part and say in basis what is still open.
+- When only the developer can know it, such as a feeling, a plan or an opinion that no evidence shows, leave answer and basis empty. Never guess: the answer is used as a fact in what gets published.
+- Leave out a question whose answer is obvious from the topics.`;
 }
 
 export function scriptPrompt(ep: Post, suggestions: Suggestion[], format: Format, materials: string[], knownObjects: string[], coHostDiscloses = true) {

@@ -501,6 +501,9 @@ export interface Question {
   question: string;
   why?: string;
   answer: string;
+  /** The agent answered from the project's evidence, and the developer hasn't changed it. basis says where it comes from. */
+  answeredBy?: "agent";
+  basis?: string;
 }
 
 export type PostStage = "questions" | "script" | "capture" | "preview" | "narrated" | "final";

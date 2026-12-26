@@ -86,7 +86,7 @@ import { contentTypeOf, serveObject } from "./storage.js";
 import { startStatsRefresh, scheduleStats, statsReport } from "./stats.js";
 import { checkPostLinks, pageChecks } from "./capture/browser/checks.js";
 import { pageView } from "./capture/browser/views.js";
-import { generateSegmentImages } from "./imagegen.js";
+import { generateIllustration, generateSegmentImages } from "./imagegen.js";
 import { armIntake, DEFAULT_INTAKE, intakeInfo, isIntakeTime, scheduleIntake, startIntake } from "./intake.js";
 import { importBumperAudio, removeBumperAudio } from "./bumperAudio.js";
 import { isThemeFileKind, storeThemeFile } from "./themeFiles.js";
@@ -343,6 +343,10 @@ projectApi.delete(
 projectApi.get("/shot-requests", h(() => listShotRequests(projectId())));
 projectApi.post("/shot-requests", h((req) => addShotRequest(projectId(), req.body, typeof req.body?.postId === "string" ? req.body.postId : undefined)));
 projectApi.get("/shot-requests/:id/task", h(async (req) => ({ task: await shotTask(projectId(), param(req, "id")) })));
+projectApi.post("/shot-requests/:id/generate", h(async (req) => {
+  const { id } = await getShotRequest(projectId(), param(req, "id"));
+  return startJob("imagegen", id, (log) => generateIllustration(id, log));
+}));
 projectApi.patch("/shot-requests/:id", h((req) => updateShotRequest(projectId(), param(req, "id"), { status: req.body?.status, note: req.body?.note })));
 projectApi.delete("/shot-requests/:id", h(async (req) => { await deleteShotRequest(projectId(), param(req, "id")); return true; }));
 

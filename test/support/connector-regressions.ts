@@ -23,9 +23,10 @@ import { postsOverview } from "../../server/egress/overview.js";
 import { refreshPublicationMetrics, startPublishJob, postPublications, approvePublication, assertAcyclic, cancelPublication, createPublication, deleteEgressConnection, deletePublication, getEgressConnection, listPublications, publicEgressConnection, publishDue, publishLateNow, recoverPublishing, saveEgressConnection, updatePublication } from "../../server/egress/publish.js";
 import { evidenceSnapshot } from "../../server/verification.js";
 import { backfillPrompt, discoveryPrompt, sessionReviewPrompt, storyDraftPrompt } from "../../server/prompts.js";
-import { deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
+import { generateIllustration } from "../../server/imagegen.js";
+import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
 import { collectCommits } from "../../server/discovery.js";
-import { acceptStoryDraft, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
+import { acceptStoryDraft, askQuestions, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
 import { spawnCollect, type runAgent } from "../../server/agent.js";
 
 const emptyPost = (id: string, patch: Partial<Post> = {}): Post => ({ id, title: "Topic", createdAt: "2026-11-04T00:00:00.000Z", suggestionIds: [], materialIds: [], outputs: ["portrait"], outputDirs: [], outputStages: {}, brief: "", questions: [], scripts: {}, narration: {}, renders: {}, stage: "questions", ...patch });
@@ -675,16 +676,55 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     await assert.rejects(() => inProject(() => getShotRequest(pid, request.id)), /not found/);
   });
 
+  await t.test("the agent answers questions from evidence, and leaves the rest to the developer", async () => {
+    const [sug] = await store.getSuggestions(pid, ["sug-shop"]);
+    const inSpan = { ...session("claude-sessions:qa:1", [], "private"), date: sug.workDate };
+    await saveRecord(pid, inSpan);
+    await saveRecord(pid, { ...session("claude-sessions:qa-out:1", [], "excluded"), date: sug.workDate, visibilityChosen: true });
+    await store.savePost(pid, emptyPost("ep-qa", { suggestionIds: ["sug-shop"], questions: [{ id: "q1", question: "Why a shop?", answer: "Players asked" }, { id: "q2", question: "Who drew it?", answer: "" }] }));
+    let ids: string[] = [];
+    const agent = (async ({ prompt }: { prompt: string }) => {
+      assert.match(prompt, /- Why a shop\?\n- Who drew it\? \(no answer yet\)/);
+      ids = JSON.parse(fs.readFileSync(/JSON file: ([^\r\n]+)/.exec(prompt)![1], "utf8")).sessions.map((s: { id: string }) => s.id);
+      return { agent: "claude", output: { questions: [{ question: "What was hard?", why: "", answer: " The prices ", basis: "commit abc" }, { question: "What's next?", why: "", answer: " ", basis: "a guess" }] } };
+    }) as unknown as typeof runAgent;
+    await inProject(() => askQuestions("ep-qa", () => {}, "claude", agent));
+    assert.ok(ids.includes(inSpan.id));
+    assert.ok(!ids.includes("claude-sessions:qa-out:1"), "an excluded session stays out");
+    const { questions } = await store.loadPost(pid, "ep-qa");
+    assert.deepEqual(questions.map((q) => [q.question, q.answer, q.answeredBy, q.basis]), [["Why a shop?", "Players asked", undefined, undefined], ["What was hard?", "The prices", "agent", "commit abc"], ["What's next?", "", undefined, undefined]]);
+  });
+
+  await t.test("an illustration is generated for its request, a capture isn't", async () => {
+    await store.savePost(pid, emptyPost("ep-draw", { suggestionIds: ["sug-shop"] }));
+    const drawing = await inProject(() => addShotRequest(pid, { kind: "illustration", title: "A quiet shop", instructions: "An empty street at dawn", after: "ignored" }, "ep-draw"));
+    const capture = await inProject(() => addShotRequest(pid, { kind: "image", title: "The shop page", instructions: "Open it" }, "ep-draw"));
+    assert.equal(drawing.after, undefined, "an illustration shows no commit");
+    const file = path.join(os.tmpdir(), `drawing-${process.pid}.png`);
+    fs.writeFileSync(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    const generator = { id: "codex" as const, label: "Codex", generate: async (prompt: string) => { assert.match(prompt, /An empty street at dawn[\s\S]*4:5/); return file; } };
+    try {
+      await assert.rejects(() => inProject(() => generateIllustration(capture.id, () => {}, generator)), /show the real project/);
+      const material = await inProject(() => generateIllustration(drawing.id, () => {}, generator));
+      assert.equal(material.generated?.tool, "codex");
+      const after = await inProject(() => getShotRequest(pid, drawing.id));
+      assert.deepEqual([after.status, after.materialIds], ["done", [material.id]]);
+      assert.deepEqual((await store.loadPost(pid, "ep-draw")).materialIds, [material.id]);
+    } finally { fs.rmSync(file, { force: true }); }
+  });
+
   await t.test("social texts are written in both languages, and one that doesn't fit is shortened once", async () => {
     const set = (x: string) => ({ threads: { single: " One post. ", chain: ["Only part"] }, x: { single: x, chain: ["First", "Second"] }, telegram: "Channel post", instagram: { caption: "Caption", slides: ["The shop", ""] } });
+    const picture = (title: string, kind = "image") => ({ kind, title, instructions: "Show it", before: "", after: "" });
     const prompts: string[] = [];
     const agent = (async ({ prompt }: { prompt: string }) => {
       prompts.push(prompt);
-      return { agent: "claude", output: prompts.length === 1 ? { ru: set("ж".repeat(300)), en: set("Fits") } : { texts: [{ id: "ru.x.single", text: "Короче" }, { id: "en.x.single", text: "Not asked for" }] } };
+      return { agent: "claude", output: prompts.length === 1 ? { ru: set("ж".repeat(300)), en: set("Fits"), pictures: [picture("The shop"), picture("the SHOP"), picture("A calm street", "illustration")] } : { texts: [{ id: "ru.x.single", text: "Короче" }, { id: "en.x.single", text: "Not asked for" }] } };
     }) as unknown as typeof runAgent;
     await store.savePost(pid, emptyPost("ep-social", { suggestionIds: ["sug-shop"] }));
     await inProject(() => writeSocialTexts("ep-social", "auto", () => {}, "claude", agent));
     const { texts } = (await store.loadPost(pid, "ep-social")).social!;
+    assert.equal((await inProject(() => listShotRequests(pid))).filter((r) => r.postId === "ep-social").length, 2, "suggested pictures become requests, a repeated title only once");
     assert.equal(prompts.length, 2);
     assert.match(prompts[0], /only when the story has more worth telling/);
     assert.equal(texts.ru.x.single, "Короче");
