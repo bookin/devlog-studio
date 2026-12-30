@@ -35,7 +35,7 @@ function material(id: string): Material {
   return { id, title: id, createdAt: new Date().toISOString(), date: "2026-11-03", kind: "image", fileName: "image.png", contentType: "image/png", size: 1, key: `materials/${id}/image.png`, thumbKey: `materials/${id}/thumb.png`, previewKey: `materials/${id}/preview.png`, annotation: "", tags: [] };
 }
 function suggestion(title: string, date: string, commits: string[]) {
-  return { title, duplicateOf: "", hook: "", summary: title, whyItMatters: "", kind: "other", appeal: 3, recommendedFormat: "either", workDate: date, commits, files: [], notes: [], materials: [], suggestedShots: [] };
+  return { title, duplicateOf: "", hook: "", summary: title, whyItMatters: "", kind: "other", appeal: 3, workDate: date, commits, files: [], notes: [], materials: [], suggestedShots: [] };
 }
 function evidenceFrom(prompt: string) {
   return JSON.parse(fs.readFileSync(/JSON file: ([^\r\n]+)/.exec(prompt)![1], "utf8"));

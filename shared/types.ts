@@ -57,7 +57,7 @@ export interface StoryDraft {
   id: string;
   createdAt: string;
   request: StoryRequest;
-  suggestion: Pick<Suggestion, "workDate" | "title" | "hook" | "summary" | "whyItMatters" | "kind" | "appeal" | "recommendedFormat" | "sources" | "materialIds" | "suggestedShots" | "highlights">;
+  suggestion: Pick<Suggestion, "workDate" | "title" | "hook" | "summary" | "whyItMatters" | "kind" | "appeal" | "video" | "sources" | "materialIds" | "suggestedShots" | "highlights">;
   /** Open suggestions this one can replace. Accepting marks the chosen ones as merged. */
   absorbs: Array<{ suggestionId: string; title: string; reason: string }>;
   /** Posts and suggestions in posts that overlap. They stay as they are. */
@@ -79,12 +79,17 @@ export interface CommitInfo {
 }
 
 export interface ProposedEdit {
-  hook: string;
+  /** Only in edits from before the review stopped writing first lines. */
+  hook?: string;
   summary: string;
   whyItMatters: string;
   reason: string;
   createdAt: string;
 }
+
+export type VideoFit = "none" | "short" | "long";
+/** Topics without a mark can still become a video, so only "none" rules it out. */
+export const canBeVideo = (s: Pick<Suggestion, "video">) => s.video !== "none";
 
 export interface Suggestion {
   id: string;
@@ -100,7 +105,13 @@ export interface Suggestion {
   kind: SuggestionKind;
   /** Agent's 1–5 estimate of how interesting this is to an outside viewer. */
   appeal: number;
-  recommendedFormat: "short" | "long" | "either";
+  /**
+   * Whether the topic holds a video of its own: a vertical short, a longer video, or posts only.
+   * Missing on topics from before the mark and on your own ones until you choose.
+   */
+  video?: VideoFit;
+  /** Marks a set: topics told together under one title. They stay topics of their own. */
+  parts?: string[];
   /** sessions and feeds: IDs of the session and feed records behind this topic. */
   sources: { commits: string[]; files: string[]; notes: string[]; sessions?: string[]; feeds?: string[] };
   /** A session review found this topic. */

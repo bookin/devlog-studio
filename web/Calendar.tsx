@@ -10,9 +10,10 @@ import { PopOutButton, PopOutDialog } from "./PopOut";
 import { JOB_FINISHED } from "./JobDock";
 import { CommitList } from "./CommitLinks";
 import { StoryFlow, storyRequestAround } from "./StoryDraft";
+import { TopicLinks, TopicMarks, useTopicFilter, VIDEO_LABEL, writePostAbout } from "./TopicSets";
 import { SegTabs } from "@/components/seg-tabs";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { Format, Material, StoryRequest, Suggestion, SuggestionStatus } from "../shared/types";
+import type { Format, Material, StoryRequest, Suggestion, SuggestionStatus, VideoFit } from "../shared/types";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const KINDS: Suggestion["kind"][] = ["feature", "map", "art", "fix", "tech", "story", "news", "other"];
@@ -77,7 +78,8 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
   const patch = (id: string, body: Partial<Suggestion>) => act(() => api(`/api/suggestions/${id}`, "PATCH", body));
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  const active = (s: Suggestion) => showDone || s.status === "proposed" || s.status === "approved";
+  const filter = useTopicFilter();
+  const active = (s: Suggestion) => filter.shows(s) && (showDone || s.status === "proposed" || s.status === "approved");
   const dateOf = (s: Suggestion) => (by === "work" ? s.workDate : s.publishDate);
   const byDay = useMemo(() => {
     const m = new Map<string, Suggestion[]>();
@@ -86,7 +88,7 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
       if (d) m.set(d, [...(m.get(d) ?? []), s]);
     }
     return m;
-  }, [state.suggestions, by, showDone]);
+  }, [state.suggestions, by, showDone, filter.show]);
   /** Videos by publish date (Publish plan) or by the work dates of their topics (Work date). */
   const episodesByDay = useMemo(() => {
     const m = new Map<string, AppState["posts"]>();
@@ -156,11 +158,12 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
               {terms.length ? <span className="muted small">{matchesThisMonth} {matchesThisMonth === 1 ? "day" : "days"} this month, {matchingDays.size} in all</span> : null}
             </>
           ) : null}
+          {filter.control}
           <StoryFlow state={state} reload={reload} selectedDay={day} around={day ?? fmtDate(now)} request={storyRequest} setRequest={setStoryRequest} onAccepted={showAccepted} />
         </div>
 
         {err ? <div className="error">{err}</div> : null}
-        <SelectionBar defaults={state.settings.outputs} selected={selected} setSelected={setSelected} act={act} />
+        <SelectionBar defaults={state.settings.outputs} selected={selected} setSelected={setSelected} act={act} reload={reload} />
 
         {view === "calendar" ? (
           <div className="cal-grid">
@@ -186,8 +189,8 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
                     <a key={e.id} className={`chip ep ${terms.length && !postMatches(e) ? "search-miss" : ""}`} href={projectHref(`/post/${e.id}`)} onClick={(ev) => ev.stopPropagation()}>▶ {e.title}</a>
                   ))}
                   {items.slice(0, 4).map((s) => (
-                    <div key={s.id} className={`chip k-${s.kind} st-${s.status} ${selected.includes(s.id) ? "picked" : ""} ${terms.length && !suggestionMatches(s) ? "search-miss" : ""}`} title={s.summary} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) { ev.stopPropagation(); toggle(s.id); } }}>
-                      {s.title}
+                    <div key={s.id} className={`chip k-${s.kind} st-${s.status} ${s.parts ? "set" : ""} ${selected.includes(s.id) ? "picked" : ""} ${terms.length && !suggestionMatches(s) ? "search-miss" : ""}`} title={s.summary} onClick={(ev) => { if (ev.ctrlKey || ev.metaKey) { ev.stopPropagation(); toggle(s.id); } }}>
+                      {s.parts ? "⧉ " : s.video === "short" || s.video === "long" ? "▷ " : ""}{s.title}
                     </div>
                   ))}
                   {items.length > 4 ? <div className="more">+{items.length - 4}</div> : null}
@@ -196,7 +199,7 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
             })}
           </div>
         ) : (
-          <TriageList state={state} selected={selected} toggle={toggle} setSelected={setSelected} onPatch={patch} reload={reload} onRetell={retell} />
+          <TriageList state={state} shows={filter.shows} selected={selected} toggle={toggle} setSelected={setSelected} onPatch={patch} reload={reload} onRetell={retell} />
         )}
         {view === "calendar" ? <Legend /> : null}
 
@@ -241,9 +244,9 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
                 onWriteUp={(parts) => { draftFromDayForm.current = true; setStoryRequest(storyRequestAround(day, parts)); }}
               />
             ) : null}
-            <p className="muted small">Select Start working to make a post from a suggestion. Tick several (or Ctrl+click a chip) to merge them, change them together or make one post of them.</p>
+            <p className="muted small">Select Start working to make a post from a suggestion. Tick several (or Ctrl+click a chip) to tell them in one post or one video, merge them or change them together.</p>
             {sideList.map((s) => (
-              <SuggestionCard key={s.id} s={s} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => patch(s.id, b)} reload={reload} focused={s.id === focusId} canPopOut onRetell={() => retell(s)} />
+              <SuggestionCard key={s.id} s={s} topics={state.suggestions} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => patch(s.id, b)} reload={reload} focused={s.id === focusId} canPopOut onRetell={() => retell(s)} />
             ))}
             {!sideList.length ? <p className="muted">Nothing here. Run a progress check or a backfill, or add a note.</p> : null}
           </>
@@ -270,6 +273,8 @@ function Legend() {
         <span className="chip st-used">used / dismissed / merged</span>
         <span className="chip picked">selected</span>
         <span className="chip ep" title="Work date: on its topics' dates · Publish plan: on its publish date">▶ video</span>
+        <span className="chip set">⧉ set of topics</span>
+        <span className="chip">▷ could be a video</span>
       </div>
       <div className="legend-group">
         <span className="legend-title">Day</span>
@@ -285,9 +290,10 @@ function Legend() {
 
 
 /** Posts with their stage; scheduled ones first by publish date, then unscheduled ones, newest first. */
-function SelectionBar({ defaults, selected, setSelected, act }: { defaults: Format[]; selected: string[]; setSelected: (s: string[]) => void; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+function SelectionBar({ defaults, selected, setSelected, act, reload }: { defaults: Format[]; selected: string[]; setSelected: (s: string[]) => void; act: (fn: () => Promise<unknown>) => Promise<void>; reload: () => void }) {
   const [formats, setFormats] = useState<Format[]>(defaults);
   const [publish, setPublish] = useState("");
+  const [title, setTitle] = useState("");
   if (!selected.length) return null;
   const bulk = (patch: Partial<Suggestion>) => act(() => api("/api/suggestions/bulk", "POST", { ids: selected, patch }));
   const toggleFormat = (f: Format, on: boolean) => setFormats((x) => (on ? [...new Set([...x, f])] : x.filter((y) => y !== f)));
@@ -302,26 +308,29 @@ function SelectionBar({ defaults, selected, setSelected, act }: { defaults: Form
       <input type="date" value={publish} onChange={(e) => setPublish(e.target.value)} />
       <Button variant="outline" disabled={!publish} onClick={() => bulk({ publishDate: publish })}>Set publish date</Button>
       <span className="sep" />
+      {selected.length > 1 ? <input className="join-title" placeholder="Shared title, optional" aria-label="Shared title" value={title} onChange={(e) => setTitle(e.target.value)} /> : null}
+      <Button onClick={() => act(() => writePostAbout(selected, title.trim(), reload))}>{selected.length > 1 ? "Write one post" : "Write a post"}</Button>
+      <span className="sep" />
       <label className="check"><input type="checkbox" checked={formats.includes("portrait")} onChange={(e) => toggleFormat("portrait", e.target.checked)} /> Short 9:16</label>
       <label className="check"><input type="checkbox" checked={formats.includes("landscape")} onChange={(e) => toggleFormat("landscape", e.target.checked)} /> Video 16:9</label>
       <Button
         disabled={!formats.length}
         onClick={() =>
           act(async () => {
-            const ep = await api<{ id: string }>("/api/posts", "POST", { suggestionIds: selected, outputs: formats });
+            const ep = await api<{ id: string }>("/api/posts", "POST", { suggestionIds: selected, outputs: formats, title: title.trim() });
             setSelected([]);
             location.hash = projectHref(`/post/${ep.id}`);
           })
         }
       >
-        Create post
+        {selected.length > 1 ? "Make one video" : "Make a video"}
       </Button>
       <Button variant="link" size="xs" onClick={() => setSelected([])}>clear</Button>
     </div>
   );
 }
 
-function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onRetell }: { state: AppState; selected: string[]; toggle: (id: string) => void; setSelected: (s: string[]) => void; onPatch: (id: string, b: Partial<Suggestion>) => void; reload: () => void; onRetell: (s: Suggestion) => void }) {
+function TriageList({ state, shows, selected, toggle, setSelected, onPatch, reload, onRetell }: { state: AppState; shows: (s: Suggestion) => boolean; selected: string[]; toggle: (id: string) => void; setSelected: (s: string[]) => void; onPatch: (id: string, b: Partial<Suggestion>) => void; reload: () => void; onRetell: (s: Suggestion) => void }) {
   const [statuses, setStatuses] = useState<SuggestionStatus[]>(["proposed", "approved"]);
   const [kind, setKind] = useState<string>("");
   const [review, setReview] = useState<"" | "new" | "update">("");
@@ -333,7 +342,7 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
   const [open, setOpen] = useState<string | null>(null);
 
   const rows = state.suggestions
-    .filter((s) => statuses.includes(s.status))
+    .filter((s) => shows(s) && statuses.includes(s.status))
     .filter((s) => !kind || s.kind === kind)
     .filter((s) => !review || (review === "new" ? s.fromSessionReview : s.proposedEdit))
     .filter((s) => s.appeal >= minAppeal)
@@ -378,7 +387,7 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
             <th>Title</th>
             <th>Kind</th>
             <th>Appeal</th>
-            <th>Format</th>
+            <th>Video</th>
             <th>Status</th>
             <th>Publish</th>
             <th>▣</th>
@@ -393,11 +402,11 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
                 <td className="nowrap">{s.workDate}</td>
                 <td className="title-cell" onClick={() => setOpen(open === s.id ? null : s.id)}>
                   <div className="title">{s.title}</div>
-                  <div className="muted small">{s.hook}</div>
+                  <div className="muted small triage-about">{s.hook || s.summary}</div>
                 </td>
                 <td><span className={`tag k-${s.kind}`}>{s.kind}</span></td>
                 <td className="nowrap">{"★".repeat(s.appeal)}{"☆".repeat(5 - s.appeal)}</td>
-                <td>{s.recommendedFormat}</td>
+                <td><div className="row"><TopicMarks s={s} /></div></td>
                 <td>{s.status}</td>
                 <td className="nowrap">{s.publishDate ?? ""}</td>
                 <td>{s.materialIds.length || ""}</td>
@@ -406,7 +415,7 @@ function TriageList({ state, selected, toggle, setSelected, onPatch, reload, onR
               {open === s.id ? (
                 <tr className="expanded">
                   <td colSpan={10}>
-                    <SuggestionCard s={s} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => onPatch(s.id, b)} reload={reload} startOpen onRetell={() => onRetell(s)} />
+                    <SuggestionCard s={s} topics={state.suggestions} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => onPatch(s.id, b)} reload={reload} startOpen onRetell={() => onRetell(s)} />
                   </td>
                 </tr>
               ) : null}
@@ -553,7 +562,7 @@ function NotesPanel({ state, day, act }: { state: AppState; day: string | null; 
 }
 
 /** Opens the post of a suggestion, and creates it first when there is none. */
-export function WorkOnPost({ s, before, reload, size = "sm", variant = "default" }: { s: Suggestion; before?: () => Promise<unknown>; reload: () => void; size?: "xs" | "sm" | "default"; variant?: "default" | "outline" }) {
+export function WorkOnPost({ s, before, reload, size = "sm", variant = "default", label = s.parts ? "Make a video" : "Start working" }: { s: Suggestion; before?: () => Promise<unknown>; reload: () => void; size?: "xs" | "sm" | "default"; variant?: "default" | "outline"; label?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   if (!s.postId && (s.status === "merged" || s.status === "dismissed")) return null;
@@ -568,7 +577,7 @@ export function WorkOnPost({ s, before, reload, size = "sm", variant = "default"
       location.hash = projectHref(`/post/${post.id}`);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
-  return <><Button size={size} variant={variant} disabled={busy} title={s.postId ? undefined : "Creates a post from this suggestion and opens it"} onClick={go}>{s.postId ? "Open post" : "Start working"}</Button>{err ? <span className="error small">{err}</span> : null}</>;
+  return <><Button size={size} variant={variant} disabled={busy} title={s.postId ? undefined : "Creates a post from this suggestion and opens it"} onClick={go}>{s.postId ? "Open post" : label}</Button>{err ? <span className="error small">{err}</span> : null}</>;
 }
 
 /**
@@ -577,6 +586,8 @@ export function WorkOnPost({ s, before, reload, size = "sm", variant = "default"
  */
 export function SuggestionCard(props: {
   s: Suggestion;
+  /** All suggestions, to name the topics of a set. */
+  topics?: Suggestion[];
   materials: Material[];
   selected?: boolean;
   onToggle?: () => void;
@@ -588,7 +599,7 @@ export function SuggestionCard(props: {
   canPopOut?: boolean;
   onRetell?: () => void;
 }) {
-  const { s, materials, selected = false, onToggle, onPatch, reload, startOpen, focused, inPost, canPopOut, onRetell } = props;
+  const { s, topics = [], materials, selected = false, onToggle, onPatch, reload, startOpen, focused, inPost, canPopOut, onRetell } = props;
   const [open, setOpen] = useState(!!startOpen || !!focused);
   const [poppedOut, setPoppedOut] = useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
@@ -604,11 +615,12 @@ export function SuggestionCard(props: {
   const dirty = JSON.stringify({ ...draft, materialIds: [] }) !== saved;
   const editor = (
     <div className="card-body">
+      <TopicLinks s={s} topics={topics} onRemove={inPost ? undefined : (parts) => onPatch({ parts })} />
       {s.proposedEdit ? (
         <div className="proposed-edit">
           <div className="label">Proposed update</div>
           <p className="muted">{s.proposedEdit.reason}</p>
-          <p><strong>Hook:</strong> {s.proposedEdit.hook}</p>
+          {s.proposedEdit.hook ? <p><strong>Hook:</strong> {s.proposedEdit.hook}</p> : null}
           <p><strong>Summary:</strong> {s.proposedEdit.summary}</p>
           <p><strong>Why it matters:</strong> {s.proposedEdit.whyItMatters}</p>
           <div className="row">
@@ -630,6 +642,12 @@ export function SuggestionCard(props: {
             {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
           </select>
         </label>
+        <label>Good for
+          <select value={draft.video ?? ""} onChange={(e) => setDraft({ ...draft, video: e.target.value as VideoFit })}>
+            {s.video ? null : <option value="">Not marked</option>}
+            {(["none", "short", "long"] as const).map((v) => <option key={v} value={v}>{VIDEO_LABEL[v]}</option>)}
+          </select>
+        </label>
       </div>
       <div className="label">Materials</div>
       <MaterialAttach attached={s.materialIds} all={materials} onChange={(ids) => onPatch({ materialIds: ids })} attach={{ suggestionId: s.id }} defaultDate={s.workDate} onUploaded={reload} onEdited={reload} sessions={{ records: s.sources.sessions, ...sessionPeriod([s.workDate]) }} />
@@ -639,6 +657,7 @@ export function SuggestionCard(props: {
       {s.mergedFrom ? <div className="muted small">Merged from {s.mergedFrom.length} suggestions</div> : null}
       <div className="row editor-actions">
         {inPost ? null : <WorkOnPost s={s} size="default" reload={reload} before={dirty ? () => api(`/api/suggestions/${s.id}`, "PATCH", { ...draft, materialIds: s.materialIds }) : undefined} />}
+        {inPost || dirty || s.status === "merged" ? null : <Button variant="outline" onClick={() => { location.hash = projectHref(`/texts/${s.id}`); }}>Write a post</Button>}
         <Button variant={inPost ? "default" : "outline"} disabled={!dirty} onClick={() => onPatch({ ...draft, materialIds: s.materialIds })}>Save</Button>
         {!inPost && s.status === "proposed" ? <Button variant="outline" onClick={() => onPatch({ status: "approved" })}>Approve</Button> : null}
         {inPost ? null : s.status !== "dismissed" ? <Button variant="outline" onClick={() => onPatch({ status: "dismissed" })}>Dismiss</Button> : <Button variant="outline" onClick={() => onPatch({ status: "proposed" })}>Restore</Button>}
@@ -647,7 +666,7 @@ export function SuggestionCard(props: {
     </div>
   );
   return (
-    <div ref={ref} className={`card st-${s.status} ${selected ? "selected" : ""} ${focused ? "focused" : ""}`}>
+    <div ref={ref} className={`card st-${s.status} ${s.parts ? "set" : ""} ${selected ? "selected" : ""} ${focused ? "focused" : ""}`}>
       <div className="card-head">
         {onToggle ? <input type="checkbox" checked={selected} onChange={onToggle} /> : null}
         <div className="grow" onClick={() => setOpen(!open)}>
@@ -655,7 +674,7 @@ export function SuggestionCard(props: {
           <div className="meta">
             <span className={`tag k-${s.kind}`}>{s.kind}</span>
             <span title="Appeal">{"★".repeat(s.appeal)}{"☆".repeat(5 - s.appeal)}</span>
-            <span>{s.recommendedFormat}</span>
+            <TopicMarks s={s} />
             <span>{s.workDate}</span>
             {s.publishDate ? <span>→ {s.publishDate}</span> : null}
             {s.materialIds.length ? <span>▣ {s.materialIds.length}</span> : null}
@@ -669,6 +688,7 @@ export function SuggestionCard(props: {
         {canPopOut && open ? <PopOutButton onClick={() => setPoppedOut(true)} /> : null}
       </div>
       {s.hook && !startOpen ? <p className="hook">“{s.hook}”</p> : null}
+      {!s.hook && !open && s.summary ? <p className="card-about">{s.summary}</p> : null}
       {open && !poppedOut ? editor : null}
       {open && poppedOut ? <PopOutDialog title="Edit suggestion" description={`${s.kind} · ${s.workDate}`} onClose={() => setPoppedOut(false)}>{editor}</PopOutDialog> : null}
     </div>

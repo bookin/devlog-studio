@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adaptedSet, awaitsLearning, normalizeTextAgents, pastedPosts, platformsToFit, type OwnText } from "../shared/writing.js";
-import { adaptPrompt, voiceBlock, voicePrompt } from "../server/prompts.js";
+import { adaptedSet, awaitsLearning, normalizeTextAgents, pastedPosts, platformsToFit, translationTarget, type OwnText } from "../shared/writing.js";
+import { adaptPrompt, translatePrompt, voiceBlock, voicePrompt } from "../server/prompts.js";
 import { relevantTalk, topicKeys } from "../server/writing.js";
 import type { TalkLine } from "../server/ingress/sessions.js";
 
@@ -55,5 +55,12 @@ test("a topic's conversation keeps its sessions, and from others what names it",
 
 test("a task's agent and model are kept only when they make sense", () => {
   const t = normalizeTextAgents({ research: { agent: "claude", model: "opus" }, examples: { agent: "codex", model: "--dangerous" }, adapt: { model: "opus" }, voice: { agent: "other" }, extra: {} });
-  assert.deepEqual(t, { research: { agent: "claude", model: "opus" }, examples: { agent: "codex" }, adapt: {}, voice: {}, samples: {} });
+  assert.deepEqual(t, { research: { agent: "claude", model: "opus" }, ideas: {}, examples: { agent: "codex" }, adapt: {}, translate: {}, voice: {}, samples: {} });
+});
+
+test("a post is translated into the other language", () => {
+  assert.equal(translationTarget("Ура, один клик"), "en");
+  assert.equal(translationTarget("Yay, one click"), "ru");
+  assert.match(translatePrompt("Ура", "en"), /Write it in English/);
+  assert.match(translatePrompt("Yay", "ru"), /Write it in Russian/);
 });

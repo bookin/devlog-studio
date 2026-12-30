@@ -117,6 +117,25 @@ async function write(c: pg.PoolClient, pid: string, table: string, e: { id: stri
 const entity = (e: object) => e as { id: string; createdAt: string; [key: string]: unknown };
 export const listSuggestions = (pid: string) => records<Suggestion>(pid, "suggestions");
 export const getSuggestions = (pid: string, ids: string[]) => records<Suggestion>(pid, "suggestions", ids);
+/** Suggestions as an agent needs them: a set comes with the current text, evidence and materials of its topics. */
+export async function getTopics(pid: string, ids: string[]): Promise<Suggestion[]> {
+  const found = await getSuggestions(pid, ids);
+  if (!found.some((s) => s.parts?.length)) return found;
+  const parts = new Map((await getSuggestions(pid, [...new Set(found.flatMap((s) => s.parts ?? []))])).map((s) => [s.id, s]));
+  return found.map((s) => (s.parts?.length ? withParts(s, s.parts.map((id) => parts.get(id)!)) : s));
+}
+export function withParts(set: Suggestion, parts: Suggestion[]): Suggestion {
+  const all = [set, ...parts];
+  const join = (pick: (s: Suggestion) => string[] | undefined) => [...new Set(all.flatMap((s) => pick(s) ?? []))];
+  return {
+    ...set,
+    summary: `${set.summary ? `${set.summary}\n` : ""}This joins ${parts.length} pieces of work. Tell them as one story under the title above:\n${parts.map((p) => `- ${p.title} (${p.workDate}): ${[p.summary, p.whyItMatters].filter(Boolean).join(" ")}`).join("\n")}`,
+    sources: { commits: join((s) => s.sources.commits), files: join((s) => s.sources.files), notes: join((s) => s.sources.notes), sessions: join((s) => s.sources.sessions), feeds: join((s) => s.sources.feeds) },
+    materialIds: join((s) => s.materialIds),
+    suggestedShots: join((s) => s.suggestedShots),
+    highlights: all.map((s) => s.highlights).filter(Boolean).join("\n"),
+  };
+}
 export const insertSuggestion = (pid: string, s: Suggestion) => projectWrite(pid, (c) => write(c, pid, "suggestions", entity({ ...s, materialIds: s.materialIds ?? [] })));
 export async function updateSuggestions(pid: string, ids: string[], fn: (items: Suggestion[]) => void | Suggestion[]): Promise<Suggestion[]> {
   return projectWrite(pid, async (c) => {

@@ -165,34 +165,39 @@ const obj = <T extends Record<string, object>>(properties: T) => ({
 const SUGGESTION_FIELDS = {
   title: str,
   duplicateOf: str,
-  hook: str,
   summary: str,
   whyItMatters: str,
   kind: { type: "string", enum: ["feature", "map", "art", "fix", "tech", "story", "news", "other"] },
   appeal: { type: "integer", minimum: 1, maximum: 5 },
-  recommendedFormat: { type: "string", enum: ["short", "long", "either"] },
+  video: { type: "string", enum: ["none", "short", "long"] },
   workDate: str,
   commits: strArr,
   files: strArr,
   notes: strArr,
   materials: strArr,
-  suggestedShots: strArr,
 };
+/** Topics that one video or one post could tell together, by title. */
+const SETS = { type: "array", items: obj({ title: str, summary: str, video: { type: "string", enum: ["none", "short", "long"] }, topics: strArr }) };
 
 export const SUGGESTIONS_SCHEMA = obj({
   suggestions: { type: "array", items: obj(SUGGESTION_FIELDS) },
+  sets: SETS,
+});
+
+/** A feed entry is already written up, so its topics come with a first line and the pages to show. */
+export const FEED_SCHEMA = obj({
+  suggestions: { type: "array", items: obj({ ...SUGGESTION_FIELDS, hook: str, suggestedShots: strArr }) },
 });
 
 export const SESSION_REVIEW_SCHEMA = obj({
   covered: { type: "array", items: obj({ suggestionId: str, commits: strArr, sessions: strArr }) },
-  edits: { type: "array", items: obj({ suggestionId: str, hook: str, summary: str, whyItMatters: str, reason: str, commits: strArr, sessions: strArr }) },
+  edits: { type: "array", items: obj({ suggestionId: str, summary: str, whyItMatters: str, reason: str, commits: strArr, sessions: strArr }) },
   suggestions: { type: "array", items: obj({ ...SUGGESTION_FIELDS, sessions: strArr }) },
+  sets: SETS,
 });
 
-const { suggestedShots: _shots, ...STORY_FIELDS } = SUGGESTION_FIELDS;
-
 export const STORY_DRAFT_SCHEMA = obj({
-  suggestion: obj({ ...STORY_FIELDS, sessions: strArr }),
+  suggestion: obj({ ...SUGGESTION_FIELDS, hook: str, sessions: strArr }),
   absorbs: { type: "array", items: obj({ suggestionId: str, reason: str }) },
   related: { type: "array", items: obj({ title: str, reason: str }) },
   leftOut: { type: "array", items: obj({ item: str, reason: str }) },
@@ -257,6 +262,7 @@ const SOCIAL_PICTURES = shotList(SOCIAL_SHOT_KINDS, { slide: { type: "integer" }
 export const SOCIAL_PICTURES_SCHEMA = strictObject({ requests: SOCIAL_PICTURES });
 export const SOCIAL_TEXTS_SCHEMA = strictObject({ ...Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])), pictures: SOCIAL_PICTURES });
 export const EXAMPLES_SCHEMA = strictObject({ examples: { type: "array", items: strictObject({ angle: { type: "string" }, text: { type: "string" } }) } });
+const POST_IDEAS = { type: "array", items: strictObject({ title: { type: "string" }, angle: { type: "string" }, opening: { type: "string" }, facts: texts }) };
 export const RESEARCH_SCHEMA = strictObject({
   facts: strictObject({
     before: { type: "string" },
@@ -269,8 +275,9 @@ export const RESEARCH_SCHEMA = strictObject({
     unknowns: texts,
     keepOut: texts,
   }),
-  ideas: { type: "array", items: strictObject({ title: { type: "string" }, angle: { type: "string" }, opening: { type: "string" }, facts: texts }) },
+  ideas: POST_IDEAS,
 });
+export const IDEAS_SCHEMA = strictObject({ ideas: POST_IDEAS });
 export const SAMPLES_SCHEMA = strictObject({ samples: { type: "array", items: strictObject({ id: { type: "string" }, summary: { type: "string" }, habits: texts }) } });
 /** Versions of the developer's text for the platforms it is too long for. */
 export const ADAPT_SCHEMA = (platforms: SocialPlatform[]) => strictObject(Object.fromEntries(platforms.map((p) => [p, p === "threads" || p === "x" ? CHAIN_TEXT : { type: "string" }])));

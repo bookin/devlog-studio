@@ -1,7 +1,7 @@
 import { normalizeSocial, socialLength, SOCIAL_LIMIT, type SocialLanguage, type SocialPlatform, type SocialSet } from "./social.js";
 
 /** The agent runs of the Texts page. Each can have its own agent and model. */
-export const TEXT_TASKS = ["research", "examples", "adapt", "voice", "samples"] as const;
+export const TEXT_TASKS = ["research", "ideas", "examples", "adapt", "translate", "voice", "samples"] as const;
 export type TextTask = (typeof TEXT_TASKS)[number];
 export type TextAgent = "claude" | "codex";
 /** Without an agent, the task uses the one from the global settings. A model belongs to the chosen agent. */
@@ -33,6 +33,8 @@ export interface ExampleSet {
   examples: Example[];
   /** The idea the examples follow, by its title. */
   idea?: string;
+  /** What the developer asked the posts to be about. */
+  focus?: string;
   by?: MadeBy;
 }
 
@@ -82,6 +84,8 @@ export interface OwnText {
   /** The style the voice files this text under, and the text as it was when it was read for that. */
   styleId?: string;
   learnedFrom?: string;
+  /** Set on a translation: the post it was made from, and that post's text at the time. The voice never learns from it. */
+  translation?: { of: string; from: string; by?: MadeBy };
 }
 
 export interface VoiceStyle { id: string; name: string; description: string; habits: string[] }
@@ -90,6 +94,9 @@ export interface Voice { learnedAt: string; common: string[]; styles: VoiceStyle
 
 /** Whether the voice has yet to read this text, or read an earlier version of it. */
 export const awaitsLearning = (t: OwnText) => t.learnedFrom !== t.text;
+
+/** A post is translated into the other one of the two languages. */
+export const translationTarget = (text: string): SocialLanguage => (languageOf(text) === "ru" ? "en" : "ru");
 
 /** Texts are grouped by language when a length limit has them shortened. */
 export const languageOf = (text: string): SocialLanguage => (/[а-яё]/i.test(text) ? "ru" : "en");

@@ -6,7 +6,7 @@ import { runAgent, SHOT_REQUESTS_SCHEMA, SOCIAL_PICTURES_SCHEMA } from "./agent.
 import { activeSources, commitRef, commitsByHash } from "./discovery.js";
 import { getProject } from "./projects.js";
 import { shotRequestsPrompt, socialPicturesPrompt } from "./prompts.js";
-import { getSuggestions, getValue, listMaterials, loadPost, newId, notFound, updateValue } from "./store.js";
+import { getTopics, getValue, listMaterials, loadPost, newId, notFound, updateValue } from "./store.js";
 
 const KEY = "shotRequests";
 const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
@@ -77,7 +77,7 @@ export async function deleteShotRequest(pid: string, id: string) {
 export async function proposeShotRequests(epId: string, log: (line: string) => void, agent?: AgentKind, write: typeof runAgent = runAgent, use: ShotUse = "video") {
   const pid = projectId();
   const ep = await loadPost(pid, epId);
-  const topics = await getSuggestions(pid, ep.suggestionIds);
+  const topics = await getTopics(pid, ep.suggestionIds);
   const { have, requested } = await postPictures(ep, topics, use);
   const social = use === "social";
   const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: (social ? socialPicturesPrompt : shotRequestsPrompt)(ep, topics, have, requested), schema: social ? SOCIAL_PICTURES_SCHEMA : SHOT_REQUESTS_SCHEMA, agent, log });

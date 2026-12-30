@@ -4,17 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import { getProject } from "./projects.js";
 import { config, type AgentKind } from "./config.js";
-import { ADAPT_SCHEMA, EXAMPLES_SCHEMA, RESEARCH_SCHEMA, runAgent, SAMPLES_SCHEMA, VOICE_SCHEMA } from "./agent.js";
-import { adaptPrompt, examplesPrompt, researchPrompt, samplesPrompt, voiceBlock, voicePrompt } from "./prompts.js";
+import { ADAPT_SCHEMA, EXAMPLES_SCHEMA, IDEAS_SCHEMA, RESEARCH_SCHEMA, runAgent, SAMPLES_SCHEMA, SOCIAL_TEXT_SCHEMA, VOICE_SCHEMA } from "./agent.js";
+import { adaptPrompt, examplesPrompt, ideasPrompt, researchPrompt, samplesPrompt, translatePrompt, voiceBlock, voicePrompt } from "./prompts.js";
 import { readSessionTalk, type TalkLine } from "./ingress/sessions.js";
 import { fetchPosts } from "./ingress/posts.js";
 import { logCost, sessionFacts, sessionsBehind, shortenTexts, writeEvidence, type WriteAgent } from "./pipeline.js";
 import { query, tx } from "./db.js";
-import { getSuggestions, newId, notFound, projectWrite } from "./store.js";
+import { getSuggestions, getTopics, newId, notFound, projectWrite } from "./store.js";
 import { activityContext } from "./ingress/sync.js";
 import { normalizeSocial } from "../shared/social.js";
 import type { Suggestion } from "../shared/types.js";
-import { adaptedSet, awaitsLearning, languageOf, normalizeTextAgents, pastedPosts, platformsToFit, type Example, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, type TextAgents, type TextAgentsInfo, type TextTask, TEXT_TASKS, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing.js";
+import { adaptedSet, awaitsLearning, languageOf, normalizeTextAgents, pastedPosts, platformsToFit, type Example, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, type TextAgents, type TextAgentsInfo, type TextTask, TEXT_TASKS, type PostIdea, type TopicResearch, translationTarget, type Voice, type VoiceSample } from "../shared/writing.js";
 
 type Log = (line: string) => void;
 const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
@@ -130,17 +130,20 @@ export function relevantTalk(talk: TalkLine[], linked: Set<string>, keys: string
 }
 
 /** Has the agent collect the facts behind a topic and propose posts. A new run replaces the last one and keeps the developer's notes. */
-export async function researchTopic(suggestionId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent, readTalk = readSessionTalk) {
+export async function researchTopic(suggestionId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent, readTalk = readSessionTalk, focus = "") {
   const pid = projectId();
-  const sugs = await getSuggestions(pid, [suggestionId]);
+  const sugs = await getTopics(pid, [suggestionId]);
   const sessions = await sessionsBehind(sugs);
   const settings = getProject().settings;
   const terms = (settings.activitySources ?? []).flatMap((s) => s.redactTerms ?? []);
   const talk = sessions.length ? relevantTalk(await readTalk(settings, sessions, terms), new Set(sugs.flatMap((s) => s.sources.sessions ?? [])), topicKeys(sugs[0])) : [];
   log(`${sessions.length} session day(s), ${talk.length} message(s) about this topic.`);
   const evidence = sessions.length ? writeEvidence(newId("run"), { sessions: sessions.map(sessionFacts), talk: talk.map((l) => `${l.at} ${l.who}: ${l.text}`) }) : undefined;
+  // What the single topics of a set hold already doesn't have to be looked up again.
+  const done = sugs[0].parts?.length ? (await listResearch(pid)).filter((r) => sugs[0].parts!.includes(r.suggestionId)) : [];
+  const parts = (await getSuggestions(pid, done.map((r) => r.suggestionId))).map((s, i) => ({ title: s.title, research: done[i] }));
   const { output, costUsd, ...run } = await write<Pick<TopicResearch, "facts" | "ideas">>({
-    prompt: researchPrompt(sugs, await activityContext(pid, { suggestionIds: [suggestionId] }), evidence, (await researchOn(pid, suggestionId))?.notes),
+    prompt: researchPrompt(sugs, await activityContext(pid, { suggestionIds: [suggestionId] }), evidence, (await researchOn(pid, suggestionId))?.notes, focus, parts),
     schema: RESEARCH_SCHEMA, agent, log,
   });
   logCost(log, costUsd);
@@ -154,6 +157,27 @@ export async function researchTopic(suggestionId: string, log: Log, agent?: Agen
   });
   log(`${output.facts.numbers.length} figure(s) and ${ideas.length} post idea(s) found.`);
 }
+/** Has the agent propose more posts from the facts, without reading the work again. New ideas come first, and earlier ones stay. */
+export async function suggestIdeas(suggestionId: string, focus: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
+  const pid = projectId();
+  const sugs = await getTopics(pid, [suggestionId]);
+  const research = await researchOn(pid, suggestionId);
+  if (!research) throw bad("Collect the facts first");
+  const { output, costUsd } = await write<{ ideas: PostIdea[] }>({ prompt: ideasPrompt(sugs, research, getProject().settings.workingLanguage ?? "en", focus), schema: IDEAS_SCHEMA, agent, log });
+  logCost(log, costUsd);
+  let added = 0;
+  await projectWrite(pid, async (c) => {
+    const current = (await c.query<{ data: TopicResearch }>("SELECT data FROM topic_research WHERE suggestion_id = $1 AND project_id = $2 FOR UPDATE", [suggestionId, pid])).rows[0]?.data;
+    if (!current) throw notFound("Research");
+    // Examples find their idea by its title.
+    const titles = new Set(current.ideas.map((i) => i.title));
+    const fresh = output.ideas.filter((i) => words(i.title) && !titles.has(i.title) && titles.add(i.title));
+    added = fresh.length;
+    await c.query("UPDATE topic_research SET data = $2 WHERE suggestion_id = $1", [suggestionId, { ...current, ideas: [...fresh, ...current.ideas] }]);
+  });
+  if (!added) throw new Error("The agent returned no new ideas");
+  log(`${added} new post idea(s).`);
+}
 export async function editResearchNotes(pid: string, suggestionId: string, notes: unknown) {
   await projectWrite(pid, async (c) => {
     const done = await c.query("UPDATE topic_research SET data = jsonb_set(data, '{notes}', to_jsonb($3::text)) WHERE suggestion_id = $1 AND project_id = $2", [suggestionId, pid, words(notes)]);
@@ -164,9 +188,9 @@ export async function editResearchNotes(pid: string, suggestionId: string, notes
 // ---------- examples ----------
 
 /** Has the agent write example posts about a topic, or about one of its ideas. Earlier sets stay. After research, the run reads no files. */
-export async function writeExamples(suggestionId: string, shape: ExampleShape, log: Log, agent?: AgentKind, write: WriteAgent = runAgent, options: { idea?: string; voice?: boolean } = {}) {
+export async function writeExamples(suggestionId: string, shape: ExampleShape, log: Log, agent?: AgentKind, write: WriteAgent = runAgent, options: { idea?: string; voice?: boolean; focus?: string } = {}) {
   const pid = projectId();
-  const sugs = await getSuggestions(pid, [suggestionId]);
+  const sugs = await getTopics(pid, [suggestionId]);
   const research = await researchOn(pid, suggestionId);
   const idea = options.idea ? research?.ideas.find((i) => i.title === options.idea) : undefined;
   if (options.idea && !idea) throw bad("This idea is no longer in the topic");
@@ -175,13 +199,13 @@ export async function writeExamples(suggestionId: string, shape: ExampleShape, l
   const earlier = (await listExampleSets(pid)).filter((s) => s.suggestionId === suggestionId).flatMap((s) => s.examples.map((e) => e.angle));
   const evidence = sessions.length ? writeEvidence(newId("run"), { sessions: sessions.map(sessionFacts) }) : undefined;
   const { output, costUsd, ...run } = await write<{ examples: Example[] }>({
-    prompt: examplesPrompt(sugs, research ? "" : await activityContext(pid, { suggestionIds: [suggestionId] }), shape, getProject().settings.workingLanguage ?? "en", earlier, evidence, { research, idea, voice }),
+    prompt: examplesPrompt(sugs, research ? "" : await activityContext(pid, { suggestionIds: [suggestionId] }), shape, getProject().settings.workingLanguage ?? "en", earlier, evidence, { research, idea, voice, focus: options.focus }),
     schema: EXAMPLES_SCHEMA, agent, log,
   });
   logCost(log, costUsd);
   const examples = output.examples.map((e) => ({ angle: words(e.angle), text: words(e.text) })).filter((e) => e.text);
   if (!examples.length) throw new Error("The agent returned no examples");
-  const set: ExampleSet = { id: newId("examples"), createdAt: new Date().toISOString(), suggestionId, shape, examples, by: madeBy(run.agent, run.model), ...(idea ? { idea: idea.title } : {}) };
+  const set: ExampleSet = { id: newId("examples"), createdAt: new Date().toISOString(), suggestionId, shape, examples, by: madeBy(run.agent, run.model), ...(idea ? { idea: idea.title } : {}), ...(options.focus ? { focus: options.focus } : {}) };
   await projectWrite(pid, (c) => c.query("INSERT INTO example_sets (id, project_id, created_at, data) VALUES ($1, $2, $3, $4)", [set.id, pid, set.createdAt, set]));
   log(`${examples.length} example(s) written.`);
 }
@@ -207,12 +231,32 @@ export async function adaptOwnText(id: string, log: Log, agent?: AgentKind, writ
   log("Versions for the platforms are ready.");
 }
 
+/** Writes the developer's post in the other language, as a text of its own. Translating again replaces that text. */
+export async function translateOwnText(id: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
+  const pid = projectId();
+  const own = (await listOwnTexts(pid)).find((t) => t.id === id);
+  if (!own) throw notFound("Text");
+  if (own.translation) throw bad("This is a translation already. Translate the original post.");
+  const { output, costUsd, ...run } = await write<{ text: string }>({ prompt: translatePrompt(own.text, translationTarget(own.text)), schema: SOCIAL_TEXT_SCHEMA, agent, log });
+  logCost(log, costUsd);
+  const text = words(output.text);
+  if (!text) throw new Error("The agent returned no translation");
+  const translation = { of: own.id, from: own.text, by: madeBy(run.agent, run.model) };
+  const before = (await listOwnTexts(pid)).find((t) => t.translation?.of === own.id);
+  if (before) await changeOwnText(pid, before.id, (t) => { t.text = text; t.translation = translation; t.updatedAt = new Date().toISOString(); });
+  else {
+    const added = await addOwnText(pid, own.suggestionId, text);
+    await changeOwnText(pid, added.id, (t) => { t.translation = translation; });
+  }
+  log("Translation ready.");
+}
+
 // ---------- voice ----------
 
 const VOICE = "voice";
 export const getVoiceProfile = async () => (await query<{ value: Voice }>("SELECT value FROM settings WHERE key = $1", [VOICE]))[0]?.value;
-/** The developer's texts of every project, because the voice is one person's. */
-const allOwnTexts = async () => (await query<{ data: OwnText }>("SELECT data FROM own_texts ORDER BY created_at DESC")).map((r) => r.data);
+/** The developer's texts of every project, because the voice is one person's. A translation is the agent's wording. */
+const allOwnTexts = async () => (await query<{ data: OwnText }>("SELECT data FROM own_texts ORDER BY created_at DESC")).map((r) => r.data).filter((t) => !t.translation);
 export async function voiceOverview() {
   const texts = await allOwnTexts();
   return {

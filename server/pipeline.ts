@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config, CACHE_DIR, type AgentKind } from "./config.js";
 import { activeSources, commitRef, latestSnapshotTime, collectCommitsBetween, uncommittedBetween, collectEvidence, commitsByHash, type Evidence } from "./discovery.js";
-import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, SOCIAL_TEXTS_SCHEMA, SHORTER_TEXTS_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
+import { runAgent, SESSION_REVIEW_SCHEMA, STORY_DRAFT_SCHEMA, ARTICLE_REVIEW_SCHEMA, ARTICLE_SCHEMA, SOCIAL_TEXT_SCHEMA, SOCIAL_TEXTS_SCHEMA, SHORTER_TEXTS_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, FEED_SCHEMA, SUGGESTIONS_SCHEMA, TURN_EDITS_SCHEMA, VERIFY_SCHEMA } from "./agent.js";
 import { articlePrompt, articleReviewPrompt, socialTextPrompt, socialTextsPrompt, shorterTextsPrompt, backfillPrompt, sessionReviewPrompt, dialogueReviewPrompt, discoveryPrompt, feedPrompt, fixClaimsPrompt, questionsPrompt, reviewPrompt, storyDraftPrompt, verifyPrompt } from "./prompts.js";
 import { answersOf, assertCoHostVerified, evidenceSnapshot, scriptFingerprint, verificationFingerprint, verificationResult, type VerifiedClaim } from "./verification.js";
 import { addProposedShots, dropPlannedSlides, postPictures } from "./shots.js";
@@ -28,6 +28,7 @@ import {
   getMaterials,
   getSnapshot,
   getSuggestions,
+  getTopics,
   getValue,
   insertSuggestion,
   listMaterials,
@@ -89,18 +90,18 @@ export const logCost = (log: Log, costUsd?: number) => {
 
 interface RawSuggestion {
   title: string;
-  hook: string;
+  hook?: string;
   summary: string;
   whyItMatters: string;
   kind: Suggestion["kind"];
   appeal: number;
-  recommendedFormat: Suggestion["recommendedFormat"];
+  video?: Suggestion["video"];
   workDate: string;
   commits: string[];
   files: string[];
   notes: string[];
   materials: string[];
-  suggestedShots: string[];
+  suggestedShots?: string[];
   duplicateOf?: string;
 }
 
@@ -125,15 +126,15 @@ async function storeSuggestions(raw: RawSuggestion[], knownMaterials: Set<string
       createdAt: new Date().toISOString(),
       workDate,
       title: r.title,
-      hook: r.hook,
+      hook: r.hook ?? "",
       summary: r.summary,
       whyItMatters: r.whyItMatters,
       kind: r.kind,
       appeal: r.appeal,
-      recommendedFormat: r.recommendedFormat,
+      video: r.video,
       sources: { commits: r.commits, files: r.files, notes: r.notes },
       materialIds: r.materials.filter((id) => knownMaterials.has(id)),
-      suggestedShots: r.suggestedShots,
+      suggestedShots: r.suggestedShots ?? [],
       highlights: (r as RawSuggestion & { highlights?: string }).highlights ?? "",
       status: "proposed",
       ...extra(r),
@@ -144,7 +145,74 @@ async function storeSuggestions(raw: RawSuggestion[], knownMaterials: Set<string
 
 /** Materials that a suggestion or a post uses. */
 const attachedMaterials = async (pid: string) => new Set([...(await listSuggestions(pid)).flatMap((s) => s.materialIds ?? []), ...(await listPosts(pid)).flatMap((p) => p.materialIds ?? [])]);
-const openTitles = async () => (await listSuggestions(projectId())).filter((s) => s.status !== "dismissed" && s.status !== "merged").map((s) => s.title);
+const isLive = (s: Suggestion) => s.status !== "dismissed" && s.status !== "merged";
+/** Topics without the sets, which hold no work of their own. */
+const listTopics = async () => (await listSuggestions(projectId())).filter((s) => !s.parts);
+
+interface RawSet { title: string; summary: string; video?: Suggestion["video"]; topics: string[] }
+/** The sets as the collector sees them, dismissed ones included, so it doesn't propose them again. */
+async function setTitles() {
+  const all = await listSuggestions(projectId());
+  const titleOf = new Map(all.map((s) => [s.id, s.title]));
+  return all.filter((s) => s.parts && s.status !== "merged").map((s) => `"${s.title}" (${s.parts!.map((id) => titleOf.get(id)).filter(Boolean).join("; ")})`);
+}
+function setOf(parts: Suggestion[], own: Pick<Suggestion, "title"> & Partial<Suggestion>): Suggestion {
+  const uniq = (pick: (s: Suggestion) => string[] | undefined) => [...new Set(parts.flatMap((p) => pick(p) ?? []))];
+  return {
+    id: newId("sug"),
+    createdAt: new Date().toISOString(),
+    workDate: parts.map((p) => p.workDate).sort().at(-1)!,
+    hook: "",
+    summary: "",
+    whyItMatters: "",
+    kind: parts.every((p) => p.kind === parts[0].kind) ? parts[0].kind : "story",
+    appeal: Math.max(...parts.map((p) => p.appeal)),
+    sources: { commits: uniq((p) => p.sources.commits), files: uniq((p) => p.sources.files), notes: uniq((p) => p.sources.notes), sessions: uniq((p) => p.sources.sessions) },
+    materialIds: [],
+    suggestedShots: [],
+    highlights: "",
+    status: "proposed",
+    ...own,
+    parts: parts.map((p) => p.id),
+  };
+}
+const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Stores the sets an agent proposed. `found` maps the titles of its answer to the topics they became. */
+async function storeSets(raw: RawSet[] | undefined, found: Map<string, string>, log: Log) {
+  let added = 0;
+  for (const set of raw ?? []) {
+    const all = await listSuggestions(projectId());
+    const topics = all.filter((s) => !s.parts && isLive(s));
+    const named = set.topics.flatMap((title) => topics.find((t) => t.id === found.get(title.trim().toLowerCase())) ?? topics.find((t) => sameTitle(t.title, title)) ?? []);
+    const parts = [...new Set(named)];
+    const sets = all.filter((s) => s.parts);
+    const known = sets.find((s) => sameTitle(s.title, set.title));
+    if (known) {
+      const fresh = parts.filter((p) => !known.parts!.includes(p.id));
+      if (canEdit(known) && fresh.length) {
+        await updateSuggestions(projectId(), [known.id], ([s]) => { s.parts = [...new Set([...s.parts!, ...fresh.map((p) => p.id)])]; });
+        log(`Added ${fresh.length} topic(s) to the set "${known.title}".`);
+      }
+      continue;
+    }
+    if (parts.length < 2) { log(`Ignored the set "${set.title}", because fewer than two of its topics exist.`); continue; }
+    if (sets.some((s) => parts.every((p) => s.parts!.includes(p.id)))) { log(`Ignored the set "${set.title}", because another set holds the same topics.`); continue; }
+    await insertSuggestion(projectId(), setOf(parts, { title: set.title, summary: set.summary, video: set.video }));
+    added++;
+  }
+  if (added) log(`${added} set(s) of topics.`);
+}
+/** Joins topics into a set of the developer's own, for one post or one video. The topics stay as they are. */
+export async function joinSuggestions(ids: string[], title?: string): Promise<Suggestion> {
+  const picked = await getSuggestions(projectId(), ids);
+  const parts = await getSuggestions(projectId(), [...new Set(picked.flatMap((s) => s.parts ?? [s.id]))]);
+  if (parts.length < 2) throw Object.assign(new Error("Select at least two topics"), { status: 400 });
+  const same = (await listSuggestions(projectId())).find((s) => s.parts?.length === parts.length && isLive(s) && !s.postId && parts.every((p) => s.parts!.includes(p.id)));
+  if (same) return title && title !== same.title ? (await updateSuggestions(projectId(), [same.id], ([s]) => { s.title = title; }))[0] : same;
+  const set = setOf(parts, { title: title || parts.map((p) => p.title).join(" + ") });
+  await insertSuggestion(projectId(), set);
+  return set;
+}
 function normalizeAgentCommits<T extends { commits: string[] }>(suggestions: T[], commits: Evidence["commits"], log: Log): T[] {
   return suggestions.map((suggestion) => {
     const { references, rejected } = normalizeCommitReferences(suggestion.commits, commits);
@@ -171,8 +239,8 @@ export async function runDiscovery(log: Log, agent?: AgentKind, write = runAgent
   const runId = newId("run");
   let added = 0;
   if (evidence.commits.length || evidence.workingChanges.length || notes.length || materials.length) {
-    const { output, costUsd } = await write<{ suggestions: RawSuggestion[] }>({
-      prompt: discoveryPrompt(writeEvidence(runId, evidence), await openTitles()) + relatedRule,
+    const { output, costUsd } = await write<{ suggestions: RawSuggestion[]; sets?: RawSet[] }>({
+      prompt: discoveryPrompt(writeEvidence(runId, evidence), (await listTopics()).filter(isLive).map((s) => s.title), await setTitles()) + relatedRule,
       schema: SUGGESTIONS_SCHEMA,
       images: agentMaterials.images,
       agent,
@@ -180,7 +248,9 @@ export async function runDiscovery(log: Log, agent?: AgentKind, write = runAgent
     });
     await saveRun(projectId(), runId, "discover", evidence, output);
     logCost(log, costUsd);
-    added = (await storeSuggestions(normalizeAgentCommits(output.suggestions, evidence.commits, log), new Set(materials.map((m) => m.id)))).length;
+    const ids = await storeSuggestions(normalizeAgentCommits(output.suggestions, evidence.commits, log), new Set(materials.map((m) => m.id)));
+    added = ids.length;
+    await storeSets(output.sets, new Map(output.suggestions.map((s, i) => [s.title.trim().toLowerCase(), ids[i]])), log);
   }
   // The snapshot advances only after a successful run, so a failed run is retried with the same range.
   await setSnapshot(projectId(), snapshot);
@@ -224,7 +294,7 @@ export async function runBackfill(from: string, to: string, rerun: boolean, log:
     const pending = pendingSourceIds(coverage, sources, week.from, rerun);
     if (!pending.length) { log(`${week.from}: already processed, skipped.`); continue; }
     const commits = (await Promise.all(pending.map((sourceId) => inContext({ sourceId }, () => collectCommitsBetween(week.from, week.to))))).flat().sort((a, b) => a.date.localeCompare(b.date));
-    const existing = (await listSuggestions(projectId())).filter((s) => s.status !== "merged" && s.status !== "dismissed");
+    const existing = (await listTopics()).filter(isLive);
     const partial = pending.length < sources.length;
     const weekNotes = partial ? [] : notes.filter((n) => n.date >= week.from && n.date <= week.to).map((n) => ({ date: n.date, text: n.text }));
     const materials = partial ? [] : limitImported(await listMaterials(projectId(), { from: week.from, to: week.to }), await attachedMaterials(projectId()), log);
@@ -232,17 +302,24 @@ export async function runBackfill(from: string, to: string, rerun: boolean, log:
       const agentMaterials = await materialsForAgent(materials);
       const evidence = { range: { since: week.from, toCommit: week.to }, sources: sources.filter((s) => pending.includes(s.id)), commits, workingChanges: [], notes: weekNotes, materials: agentMaterials.lines, existingSuggestions: existing.map(({ id, title, summary }) => ({ id, title, summary })) };
       const runId = newId("run");
-      const { output, costUsd } = await write<{ suggestions: RawSuggestion[] }>({
-        prompt: backfillPrompt(writeEvidence(runId, evidence), week.from, week.to, existing.map((s) => s.title)) + "\nExisting suggestions from the whole project are included with IDs, titles and summaries. First list the finished pieces of work in this period without looking at the existing suggestions. Then compare each piece with them. It is tracked only when an existing suggestion is about this one piece, even when that spans multiple weeks: a post made from that suggestion would tell the same thing and little else. When an existing suggestion sums up several pieces, each of them still gets a suggestion of its own, although the summary mentions it and lists its commits. To attach new evidence to a tracked topic, return its ID in duplicateOf; otherwise use an empty string. Its commit references will be attached to the existing suggestion without replacing it.",
+      const { output, costUsd } = await write<{ suggestions: RawSuggestion[]; sets?: RawSet[] }>({
+        prompt: backfillPrompt(writeEvidence(runId, evidence), week.from, week.to, existing.map((s) => s.title), await setTitles()) + "\nExisting suggestions from the whole project are included with IDs, titles and summaries. First list the finished pieces of work in this period without looking at the existing suggestions. Then compare each piece with them. It is tracked only when an existing suggestion is about this one piece, even when that spans multiple weeks: a post made from that suggestion would tell the same thing and little else. When an existing suggestion sums up several pieces, each of them still gets a suggestion of its own, although the summary mentions it and lists its commits. To attach new evidence to a tracked topic, return its ID in duplicateOf; otherwise use an empty string. Its commit references will be attached to the existing suggestion without replacing it.",
         schema: SUGGESTIONS_SCHEMA, images: agentMaterials.images, agent, log,
       });
       await saveRun(projectId(), runId, "backfill", evidence, output); logCost(log, costUsd);
+      const found = new Map<string, string>();
       for (const raw of normalizeAgentCommits(output.suggestions, commits, log)) {
         const match = existing.find((e) => e.id === raw.duplicateOf || e.title.trim().toLowerCase() === raw.title.trim().toLowerCase());
         if (match) {
+          found.set(raw.title.trim().toLowerCase(), match.id);
           await updateSuggestions(projectId(), [match.id], (items) => { items[0].sources.commits = [...new Set([...items[0].sources.commits, ...raw.commits])]; });
-        } else total += (await storeSuggestions([raw], new Set(materials.map((m) => m.id)), week)).length;
+        } else {
+          const [id] = await storeSuggestions([raw], new Set(materials.map((m) => m.id)), week);
+          found.set(raw.title.trim().toLowerCase(), id);
+          total++;
+        }
       }
+      await storeSets(output.sets, found, log);
     } else log(`${week.from}: no activity.`);
     for (const sourceId of pending) coverage[sourceId] = [...new Set([...(coverage[sourceId] ?? []), week.from])].sort();
     await setValue(projectId(), BACKFILLED, coverage);
@@ -298,8 +375,8 @@ export async function runFeedProposals(log: Log, agent?: AgentKind, write = runA
     const evidence = { entry: { id: entry.id, date: entry.date, ...(entry.detail as FeedDetail) }, existingSuggestions: existing.filter((s) => s.kind === "news").map(({ id, title, status, workDate }) => ({ id, title, status, workDate })) };
     const runId = newId("run");
     const { output, costUsd } = await write<{ suggestions: RawSuggestion[] }>({
-      prompt: feedPrompt(writeEvidence(runId, evidence), entry.date, existing.filter((s) => s.status !== "dismissed" && s.status !== "merged").map((s) => s.title), topics),
-      schema: SUGGESTIONS_SCHEMA, agent, log,
+      prompt: feedPrompt(writeEvidence(runId, evidence), entry.date, existing.filter(isLive).map((s) => s.title), topics),
+      schema: FEED_SCHEMA, agent, log,
     });
     await saveRun(pid, runId, "feed", evidence, output); logCost(log, costUsd);
     // A briefing is one suggestion per entry, whatever the agent returns.
@@ -362,7 +439,7 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
     const commits = (await Promise.all(activeSources().map((s) => inContext({ sourceId: s.id }, () => collectCommitsBetween(week.from, week.to))))).flat().sort((a, b) => a.date.localeCompare(b.date));
     const materials = limitImported(await listMaterials(pid, { from: week.from, to: week.to }), await attachedMaterials(pid), log);
     const agentMaterials = await materialsForAgent(materials);
-    const existing = await listSuggestions(pid);
+    const existing = await listTopics();
     const evidence = {
       range: { since: week.from, toCommit: week.to },
       commits,
@@ -374,8 +451,8 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
       existingSuggestions: existing.map(({ id, title, summary, status, workDate }) => ({ id, title, summary, status, workDate })),
     };
     const runId = newId("run");
-    const { output, costUsd } = await write<{ covered: Array<{ suggestionId: string; commits: string[]; sessions: string[] }>; edits: Array<Omit<ProposedEdit, "createdAt"> & { suggestionId: string; commits: string[]; sessions: string[] }>; suggestions: Array<RawSuggestion & { sessions: string[] }> }>({
-      prompt: sessionReviewPrompt(writeEvidence(runId, evidence), week.from, week.to, existing.map((s) => s.title)),
+    const { output, costUsd } = await write<{ covered: Array<{ suggestionId: string; commits: string[]; sessions: string[] }>; edits: Array<Omit<ProposedEdit, "createdAt"> & { suggestionId: string; commits: string[]; sessions: string[] }>; suggestions: Array<RawSuggestion & { sessions: string[] }>; sets?: RawSet[] }>({
+      prompt: sessionReviewPrompt(writeEvidence(runId, evidence), week.from, week.to, existing.map((s) => s.title), await setTitles()),
       schema: SESSION_REVIEW_SCHEMA, images: agentMaterials.images, agent, log,
     });
     await saveRun(pid, runId, "sessionReview", evidence, output); logCost(log, costUsd);
@@ -386,7 +463,6 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
       items[0].sources.commits = [...new Set([...items[0].sources.commits, ...newCommits])];
       items[0].sources.sessions = [...new Set([...(items[0].sources.sessions ?? []), ...ownSessions(newSessions)])];
     });
-    const isLive = (s: Suggestion) => s.status !== "dismissed" && s.status !== "merged";
     let added = 0, edits = 0, covered = 0, repeats = 0;
     for (const item of normalizeAgentCommits(output.covered, commits, log)) {
       const target = byId.get(item.suggestionId);
@@ -399,25 +475,29 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
       if (!isLive(target)) continue;
       await addEvidence(target.id, item.commits, item.sessions);
       if (!canEdit(target)) { covered++; continue; }
-      const { hook, summary, whyItMatters, reason } = item;
-      await updateSuggestions(pid, [target.id], (items) => { items[0].proposedEdit = { hook, summary, whyItMatters, reason, createdAt: new Date().toISOString() }; });
+      const { summary, whyItMatters, reason } = item;
+      await updateSuggestions(pid, [target.id], (items) => { items[0].proposedEdit = { summary, whyItMatters, reason, createdAt: new Date().toISOString() }; });
       edits++;
     }
     const knownMaterials = new Set(materials.map((m) => m.id));
     const tracked = [...existing];
+    const found = new Map<string, string>();
     for (const raw of normalizeAgentCommits(output.suggestions, commits, log)) {
       const match = sameTitleSuggestion(raw, tracked);
       if (match) {
         repeats++;
+        found.set(raw.title.trim().toLowerCase(), match.id);
         log(`"${raw.title}" repeats "${match.title}" (${match.status}).`);
         if (isLive(match)) await addEvidence(match.id, raw.commits, raw.sessions);
         continue;
       }
       const [id] = await storeSuggestions([raw], knownMaterials, week, () => ({ fromSessionReview: true, possibleRepeatOf: sharedCommitsSuggestion(raw, tracked)?.title, sources: { commits: raw.commits, files: raw.files, notes: raw.notes, sessions: ownSessions(raw.sessions) } }));
+      found.set(raw.title.trim().toLowerCase(), id);
       const stored = (await getSuggestions(pid, [id]))[0];
       if (stored) tracked.push(stored);
       added++;
     }
+    await storeSets(output.sets, found, log);
     log(`${week.from}: ${added} new, ${edits} update(s) proposed, ${covered} already covered, ${repeats} repeat(s) dropped.`);
     totals.added += added; totals.edits += edits; totals.covered += covered; totals.repeats += repeats;
     reviewed.add(week.from);
@@ -430,7 +510,7 @@ export async function runSessionReview(from: string, to: string, rerun: boolean,
 export async function resolveProposedEdit(id: string, accept: boolean) {
   const [updated] = await updateSuggestions(projectId(), [id], (items) => {
     const [s] = items;
-    if (accept && s.proposedEdit && canEdit(s)) Object.assign(s, { hook: s.proposedEdit.hook, summary: s.proposedEdit.summary, whyItMatters: s.proposedEdit.whyItMatters });
+    if (accept && s.proposedEdit && canEdit(s)) Object.assign(s, { ...(s.proposedEdit.hook ? { hook: s.proposedEdit.hook } : {}), summary: s.proposedEdit.summary, whyItMatters: s.proposedEdit.whyItMatters });
     delete s.proposedEdit;
   });
   return updated;
@@ -523,12 +603,12 @@ export async function draftStory(request: StoryRequest, log: Log, agent?: AgentK
     suggestion: {
       workDate,
       title: raw.title,
-      hook: raw.hook,
+      hook: raw.hook ?? "",
       summary: raw.summary,
       whyItMatters: raw.whyItMatters,
       kind: raw.kind,
       appeal: raw.appeal,
-      recommendedFormat: raw.recommendedFormat,
+      video: raw.video,
       sources: {
         commits: [...new Set([...request.commits, ...raw.commits])],
         files: raw.files,
@@ -599,7 +679,6 @@ export async function mergeSuggestions(ids: string[]): Promise<Suggestion> {
       whyItMatters: parts.map((p) => p.whyItMatters).join(" "),
       kind: parts[0].kind,
       appeal: Math.max(...parts.map((p) => p.appeal)),
-      recommendedFormat: parts.length > 2 ? "long" : "either",
       sources: {
         commits: uniq(parts.flatMap((p) => p.sources.commits)),
         files: uniq(parts.flatMap((p) => p.sources.files)),
@@ -611,6 +690,7 @@ export async function mergeSuggestions(ids: string[]): Promise<Suggestion> {
       highlights: parts.map((p) => p.highlights).filter(Boolean).join("\n"),
       status: "proposed",
       mergedFrom: parts.map((p) => p.id),
+      ...(parts.some((p) => p.parts) ? { parts: uniq(parts.flatMap((p) => p.parts ?? [])) } : {}),
     };
     for (const p of parts) p.status = "merged";
     return [merged];
@@ -671,13 +751,13 @@ export async function createPost(suggestionIds: string[], outputs: Format[] | un
 
 /** Materials of the episode's suggestions plus those attached to the episode, each with its whole group. */
 export async function episodeMaterials(ep: Post): Promise<Material[]> {
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sugs = await getTopics(projectId(), ep.suggestionIds);
   return getMaterials(projectId(), [...new Set([...sugs.flatMap((s) => s.materialIds), ...ep.materialIds])]);
 }
 
 /** Adds the feed entries behind a post's topics to a prompt that doesn't take the activity context. */
 async function withFeeds(prompt: string, ep: Pick<Post, "suggestionIds">) {
-  const feeds = await feedContext(projectId(), await getSuggestions(projectId(), ep.suggestionIds));
+  const feeds = await feedContext(projectId(), await getTopics(projectId(), ep.suggestionIds));
   return feeds ? `${prompt}\n\n${feeds}` : prompt;
 }
 
@@ -693,7 +773,7 @@ export async function sessionsBehind(sugs: Suggestion[]) {
 /** Has the agent ask what the post needs to know and answer what the evidence shows. The rest is left to the developer. */
 export async function askQuestions(epId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const ep = await loadPost(projectId(), epId);
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sugs = await getTopics(projectId(), ep.suggestionIds);
   const sessions = await sessionsBehind(sugs);
   const runId = newId("run");
   const mats = await materialsForAgent(await episodeMaterials(ep));
@@ -829,7 +909,7 @@ export type WriteAgent = typeof runAgent;
 /** Writes the post's article: a first draft, then a read-through. Questions and answers are shared with the post's videos. */
 export async function writeArticle(epId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const ep = await loadPost(projectId(), epId);
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sugs = await getTopics(projectId(), ep.suggestionIds);
   const materials = await episodeMaterials(ep);
   const mats = await materialsForAgent(materials);
   const choices = await articleImageChoices(ep, materials.map((m) => m.id));
@@ -877,7 +957,7 @@ export async function writeSocialText(publicationId: string, log: Log, agent?: A
   const toArticle = dep && !toYoutube && ["folder", "git-site"].includes(all.find((p) => p.id === dep)?.connector ?? "");
   const placeholder = toYoutube ? " {{youtube.url}}" : toArticle ? " {{article.url}}" : "";
   const limit = (TEXT_LIMIT[publication.connector] ?? 300) - (placeholder ? PLACEHOLDER_LENGTH + 1 : 0);
-  const sugs = await getSuggestions(pid, ep.suggestionIds);
+  const sugs = await getTopics(pid, ep.suggestionIds);
   const { output, costUsd } = await write<{ text: string }>({ prompt: await withFeeds(socialTextPrompt(ep, sugs, CONNECTOR_LABEL[publication.connector], limit, toYoutube ? "video" : toArticle ? "article" : undefined), ep), schema: SOCIAL_TEXT_SCHEMA, agent, log });
   logCost(log, costUsd);
   await updatePublication(publicationId, { content: { text: `${output.text.trim()}${placeholder}`, title: publication.content.title ?? ep.title } });
@@ -907,7 +987,7 @@ export async function shortenTexts(texts: SocialTexts["texts"], log: Log, agent?
 /** Writes the texts that the developer posts by hand, and has texts that don't fit their platform shortened once. */
 export async function writeSocialTexts(epId: string, chains: ChainChoice, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const ep = await loadPost(projectId(), epId);
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sugs = await getTopics(projectId(), ep.suggestionIds);
   const mats = await materialsForAgent(await episodeMaterials(ep));
   const { output, costUsd } = await write<Record<string, unknown>>({
     prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains, await postPictures(ep, sugs, "social", true)),
@@ -926,7 +1006,7 @@ export async function writeSocialTexts(epId: string, chains: ChainChoice, log: L
 /** Writes a script without storing it: first draft, read-through and, for a co-hosted format, verification. */
 export async function generateScript(ep: Post, format: Format, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const coHosted = ep.presentation?.[format] === "coHost";
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const sugs = await getTopics(projectId(), ep.suggestionIds);
   const materials = await episodeMaterials(ep);
   const mats = await materialsForAgent(materials);
   const objects = await knownObjects(sugs, log);

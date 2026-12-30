@@ -57,7 +57,7 @@ export function PostsPage() {
     <div className="panel pad posts-page">
       <h2>Posts</h2>
       {err ? <div className="error">{err}</div> : null}
-      {posts && !posts.length ? <p className="muted">No posts yet. In the <a href={projectHref("/calendar")}>Calendar</a>, select suggestions and choose Create post.</p> : null}
+      {posts && !posts.length ? <p className="muted">No posts yet. In the <a href={projectHref("/calendar")}>Calendar</a>, select suggestions and choose Make a video.</p> : null}
       {all.length ? (
         <>
           <div className="stats-filters row">

@@ -1,5 +1,5 @@
 import { normalizeSocial } from "../shared/social.js";
-import { addOwnText, adaptOwnText, deleteExampleSet, deleteOwnText, editOwnText, learnVoice, listExampleSets, listOwnTexts, voiceOverview, writeExamples, addSample, deleteSample, editResearchNotes, listResearch, readSamples, researchTopic, agentFor, saveTextAgents, textAgentsInfo } from "./writing.js";
+import { addOwnText, adaptOwnText, deleteExampleSet, deleteOwnText, editOwnText, learnVoice, listExampleSets, listOwnTexts, voiceOverview, writeExamples, addSample, deleteSample, editResearchNotes, listResearch, readSamples, researchTopic, agentFor, saveTextAgents, suggestIdeas, textAgentsInfo, translateOwnText } from "./writing.js";
 import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "./shots.js";
 import crypto from "node:crypto";
 import type { StoryRequest } from "../shared/types.js";
@@ -43,6 +43,7 @@ import {
   capturePost,
   createPost,
   episodeMaterials,
+  joinSuggestions,
   mergeSuggestions,
   renderPost,
   setPresentation,
@@ -95,7 +96,7 @@ import { loadExtensions } from "./extensions.js";
 import { applyThemePreset } from "./themePresets.js";
 import type { BumperPlacement } from "../shared/bumpers.js";
 import { receiveSingleFile } from "./materials.js";
-import { FORMATS, normalizeGroup, type Format, type Material, type Script, type Suggestion } from "../shared/types.js";
+import { FORMATS, normalizeGroup, type Format, type Material, type Script, type Suggestion, type VideoFit } from "../shared/types.js";
 
 for (const dir of [OUTPUT_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true });
 await migrate();
@@ -250,7 +251,7 @@ projectApi.post(
       whyItMatters: b.whyItMatters || "",
       kind: b.kind || "other",
       appeal: typeof b.appeal === "number" ? Math.min(5, Math.max(1, b.appeal)) : 3,
-      recommendedFormat: b.recommendedFormat || "either",
+      ...(isVideoFit(b.video) ? { video: b.video } : {}),
       sources: { commits: b.sources?.commits ?? [], files: b.sources?.files ?? [], notes: b.sources?.notes ?? [] },
       materialIds: b.materialIds ?? [],
       suggestedShots: b.suggestedShots ?? [],
@@ -262,9 +263,17 @@ projectApi.post(
   }),
 );
 
-const EDITABLE: Array<keyof Suggestion> = ["title", "hook", "summary", "whyItMatters", "highlights", "publishDate", "workDate", "status", "recommendedFormat", "suggestedShots", "materialIds", "kind", "appeal"];
+const isVideoFit = (v: unknown): v is VideoFit => v === "none" || v === "short" || v === "long";
+const EDITABLE: Array<keyof Suggestion> = ["title", "hook", "summary", "whyItMatters", "highlights", "publishDate", "workDate", "status", "suggestedShots", "materialIds", "kind", "appeal"];
 function applyPatch(s: Suggestion, patch: Record<string, unknown>) {
   for (const k of EDITABLE) if (k in patch) (s as unknown as Record<string, unknown>)[k] = patch[k] === "" && k === "publishDate" ? undefined : patch[k];
+  if ("video" in patch) s.video = isVideoFit(patch.video) ? patch.video : undefined;
+  // Topics can leave a set, but it holds at least two.
+  if (s.parts && Array.isArray(patch.parts)) {
+    const left = s.parts.filter((id) => (patch.parts as unknown[]).includes(id));
+    if (left.length < 2) throw bad("A set needs at least two topics");
+    s.parts = left;
+  }
 }
 projectApi.patch(
   "/suggestions/:id",
@@ -280,6 +289,8 @@ projectApi.post(
 );
 // ---------- the developer's own texts ----------
 
+/** What the developer wants the posts to be about. */
+const focusOf = (req: Request) => (typeof req.body?.focus === "string" ? req.body.focus.trim().slice(0, 2000) : "");
 projectApi.get("/texts", h(async () => ({ own: await listOwnTexts(projectId()), examples: await listExampleSets(projectId()), research: await listResearch(projectId()) })));
 projectApi.post("/texts", h((req) => addOwnText(projectId(), String(req.body?.suggestionId ?? ""), req.body?.text)));
 projectApi.get("/texts/agents", h(() => textAgentsInfo()));
@@ -289,12 +300,17 @@ projectApi.post("/texts/voice/learn", h((req) => startJob("voice", "global", asy
 projectApi.post("/texts/examples", h(async (req) => {
   const id = String(req.body?.suggestionId ?? "");
   await getSuggestions(projectId(), [id]);
-  return startJob("examples", id, async (log) => writeExamples(id, req.body?.shape === "series" ? "series" : "variants", log, undefined, await agentFor("examples"), { idea: typeof req.body?.idea === "string" ? req.body.idea : undefined, voice: req.body?.voice === true }));
+  return startJob("examples", id, async (log) => writeExamples(id, req.body?.shape === "series" ? "series" : "variants", log, undefined, await agentFor("examples"), { idea: typeof req.body?.idea === "string" ? req.body.idea : undefined, voice: req.body?.voice === true, focus: focusOf(req) }));
 }));
 projectApi.post("/texts/research", h(async (req) => {
   const id = String(req.body?.suggestionId ?? "");
   await getSuggestions(projectId(), [id]);
-  return startJob("research", id, async (log) => researchTopic(id, log, undefined, await agentFor("research")));
+  return startJob("research", id, async (log) => researchTopic(id, log, undefined, await agentFor("research"), undefined, focusOf(req)));
+}));
+projectApi.post("/texts/ideas", h(async (req) => {
+  const id = String(req.body?.suggestionId ?? "");
+  await getSuggestions(projectId(), [id]);
+  return startJob("ideas", id, async (log) => suggestIdeas(id, focusOf(req), log, undefined, await agentFor("ideas")));
 }));
 projectApi.put("/texts/research/:id", h((req) => editResearchNotes(projectId(), param(req, "id"), req.body?.notes)));
 projectApi.post("/texts/samples", h((req) => addSample(req.body ?? {})));
@@ -303,8 +319,13 @@ projectApi.delete("/texts/samples/:id", h((req) => deleteSample(param(req, "id")
 projectApi.delete("/texts/examples/:id", h((req) => deleteExampleSet(projectId(), param(req, "id"))));
 projectApi.put("/texts/:id", h((req) => editOwnText(projectId(), param(req, "id"), req.body ?? {})));
 projectApi.delete("/texts/:id", h((req) => deleteOwnText(projectId(), param(req, "id"))));
+projectApi.post("/texts/:id/translate", h((req) => startJob("translate", param(req, "id"), async (log) => translateOwnText(param(req, "id"), log, undefined, await agentFor("translate")))));
 projectApi.post("/texts/:id/adapt", h((req) => startJob("adapt", param(req, "id"), async (log) => adaptOwnText(param(req, "id"), log, undefined, await agentFor("adapt")))));
 
+projectApi.post("/suggestions/set", h((req) => {
+  if (!Array.isArray(req.body?.ids)) throw bad("Select at least two topics");
+  return joinSuggestions(req.body.ids as string[], typeof req.body.title === "string" ? req.body.title.trim() : undefined);
+}));
 projectApi.post("/suggestions/merge", h((req) => mergeSuggestions(req.body.ids as string[])));
 
 // ---------- materials ----------

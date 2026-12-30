@@ -27,6 +27,8 @@ const KIND_LABEL: Record<string, string> = {
   research: "Collecting facts",
   samples: "Reading posts you like",
   examples: "Writing examples",
+  ideas: "Looking for post ideas",
+  translate: "Translating a post",
   adapt: "Fitting a text to platforms",
   voice: "Learning your voice",
   article: "Writing an article",

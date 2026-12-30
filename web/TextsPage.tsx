@@ -7,9 +7,11 @@ import { api, fmtDate, projectHref, shortTime, useJob, type AppState, type Job }
 import { usePersistent } from "./persistent";
 import { interfaceLanguage } from "./interface-language";
 import { JOB_FINISHED } from "./JobDock";
+import { WorkOnPost } from "./Calendar";
+import { JoinBar, TopicLinks, TopicMarks, useTopicFilter } from "./TopicSets";
 import { ChainCard, Piece } from "./SocialStep";
 import type { Suggestion } from "../shared/types";
-import { awaitsLearning, platformsToFit, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, TEXT_TASKS, type TextAgent, type TextAgentsInfo, type TextTask, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
+import { awaitsLearning, languageOf, platformsToFit, translationTarget, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, TEXT_TASKS, type TextAgent, type TextAgentsInfo, type TextTask, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
 import { SOCIAL_LIMIT, socialLength, type SocialPlatform, type SocialSet } from "../shared/social";
 
 interface Texts { own: OwnText[]; examples: ExampleSet[]; research?: TopicResearch[] }
@@ -55,7 +57,7 @@ export function TextsPage({ state, path, reload }: { state: AppState; path: stri
       {err ? <div className="error">{err}</div> : null}
       {!texts || !voice || !agents ? (err ? null : <p className="muted">Loading…</p>) : onAgents ? <AgentsPanel info={agents} onSaved={setAgents} /> : onVoice ? <VoicePanel info={voice} reload={load} /> : (
         topic
-          ? <TopicDesk key={topic.id} topic={topic} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} />
+          ? <TopicDesk key={topic.id} topic={topic} topics={state.suggestions} reloadTopics={reload} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} />
           : <TopicList topics={state.suggestions} texts={texts} reload={reload} />
       )}
     </div>
@@ -65,8 +67,10 @@ export function TextsPage({ state, path, reload }: { state: AppState; path: stri
 
 const TASK: Record<TextTask, { name: string; what: string }> = {
   research: { name: "Collect facts and ideas", what: "Reads the commits, the code and your conversations with agents. The longest run." },
+  ideas: { name: "Suggest other ideas", what: "Proposes more posts from the collected facts. Reads no files." },
   examples: { name: "Write examples", what: "Writes posts from the collected facts, or from the code when there are none." },
   adapt: { name: "Fit to platforms", what: "Shortens or splits your post where it's too long." },
+  translate: { name: "Translate a post", what: "Writes your post in the other language, Russian or English." },
   voice: { name: "Learn my voice", what: "Sorts your posts into styles." },
   samples: { name: "Read posts I like", what: "Works out what makes them good." },
 };
@@ -126,6 +130,9 @@ const hasDraft = (topicId: string) => { try { return !!JSON.parse(localStorage.g
 function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Texts; reload: () => Promise<void> }) {
   const [filter, setFilter] = usePersistent<Filter>("textsFilter", "open");
   const [q, setQ] = useState("");
+  const show = useTopicFilter();
+  const [selected, setSelected] = useState<string[]>([]);
+  const titleOf = useMemo(() => new Map(topics.map((s) => [s.id, s.title])), [topics]);
   const [title, setTitle] = useState("");
   const [err, setErr] = useState("");
   const work = useMemo(() => {
@@ -134,9 +141,10 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
       for (const t of items) counts.set(t.suggestionId, (counts.get(t.suggestionId) ?? 0) + size(t));
       return counts;
     };
-    return { written: count(texts.own, () => 1), examples: count(texts.examples, (s) => s.examples.length), ideas: count(texts.research ?? [], (r) => r.ideas.length) };
+    return { written: count(texts.own.filter((t) => !t.translation), () => 1), examples: count(texts.examples, (s) => s.examples.length), ideas: count(texts.research ?? [], (r) => r.ideas.length) };
   }, [texts]);
   const shown = topics
+    .filter(show.shows)
     .filter((s) => (work.written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged"))
     .filter((s) => !q || `${s.title} ${s.hook} ${s.summary}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => b.workDate.localeCompare(a.workDate) || b.appeal - a.appeal);
@@ -154,6 +162,7 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
     <div className="texts-list">
       <div className="texts-list-tools">
         <SegTabs value={filter} onChange={setFilter} items={[{ value: "open", label: "To write" }, { value: "written", label: "Written" }, { value: "all", label: "All" }]} />
+        {show.control}
         <input type="search" placeholder="Search" aria-label="Search topics" value={q} onChange={(e) => setQ(e.target.value)} />
         <form onSubmit={(e) => { e.preventDefault(); if (title.trim()) void add(); }}>
           <input placeholder="A topic of your own" aria-label="A topic of your own" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -163,21 +172,27 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
       {err ? <div className="error small">{err}</div> : null}
       <div>
         {shown.map((s, i) => (
-          <a key={s.id} className={`texts-row ${s.workDate === shown[i - 1]?.workDate ? "" : "first"}`} href={projectHref(`/texts/${s.id}`)}>
+          <div key={s.id} className={`texts-row-line ${s.workDate === shown[i - 1]?.workDate ? "" : "first"} ${s.parts ? "set" : ""}`}>
+          <label className="texts-row-pick"><input type="checkbox" aria-label={s.title} checked={selected.includes(s.id)} onChange={(e) => setSelected((x) => (e.target.checked ? [...x, s.id] : x.filter((id) => id !== s.id)))} /></label>
+          <a className="texts-row" href={projectHref(`/texts/${s.id}`)}>
             <span className="texts-row-date" title={s.workDate}>{s.workDate === shown[i - 1]?.workDate ? null : <><b>{day(s.workDate, { day: "numeric" })}</b>{day(s.workDate, { month: "short" }).replace(".", "")}</>}</span>
             <span className="texts-row-main">
               <span className="texts-row-title">{s.title} <span className={`texts-kind k-${s.kind}`}>{s.kind}</span></span>
-              {s.hook ? <span className="texts-row-hook">{s.hook}</span> : null}
+              {s.hook || s.summary ? <span className="texts-row-hook">{s.hook || s.summary}</span> : null}
+              {s.parts ? <span className="texts-row-parts">{s.parts.map((id) => titleOf.get(id)).filter(Boolean).map((t, k) => <span key={k}>{t}</span>)}</span> : null}
             </span>
             <span className="texts-row-state">
+              <TopicMarks s={s} />
               {work.written.has(s.id) ? <Badge tone="green" icon={Tick02Icon}>Written: {work.written.get(s.id)}</Badge> : null}
               {hasDraft(s.id) ? <Badge tone="amber" icon={PencilEdit02Icon}>Draft</Badge> : null}
               {work.ideas.has(s.id) ? <Badge tone="violet" icon={Idea01Icon}>Ideas: {work.ideas.get(s.id)}</Badge> : null}
               {work.examples.has(s.id) ? <Badge tone="blue" icon={Note01Icon}>Examples: {work.examples.get(s.id)}</Badge> : null}
             </span>
           </a>
+          </div>
         ))}
       </div>
+      <JoinBar selected={selected} setSelected={setSelected} reload={reload} />
       {!shown.length ? <p className="muted">No topics here. The Calendar finds them in your work, or add your own above.</p> : null}
     </div>
   );
@@ -188,8 +203,13 @@ const PLATFORM_ICON: Record<SocialPlatform, IconData> = { x: NewTwitterIcon, thr
 type Material = "ideas" | "facts" | "examples";
 
 /** Where one topic's posts are written: the text on one side, everything known about the topic on the other. */
-function TopicDesk({ topic, texts, voice, hasVoice, reload }: { topic: Suggestion; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
-  const own = texts.own.filter((t) => t.suggestionId === topic.id);
+function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload }: { topic: Suggestion; topics: Suggestion[]; reloadTopics: () => Promise<void>; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
+  const mine = texts.own.filter((t) => t.suggestionId === topic.id);
+  const isTranslation = (t: OwnText) => mine.some((o) => o.id === t.translation?.of);
+  // A translation stands right after its post.
+  const originals = mine.filter((t) => !isTranslation(t));
+  const own = originals.flatMap((t) => [t, ...mine.filter((x) => x.translation?.of === t.id)]);
+  const nameOf = (t: OwnText) => { const at = originals.findIndex((o) => o.id === (isTranslation(t) ? t.translation!.of : t.id)); return `Post ${originals.length - at}${isTranslation(t) ? ` ${languageOf(t.text).toUpperCase()}` : ""}`; };
   const sets = texts.examples.filter((s) => s.suggestionId === topic.id);
   const research = texts.research?.find((r) => r.suggestionId === topic.id);
   // Kept in the browser, so closing the page doesn't lose an unfinished post or edit.
@@ -235,6 +255,15 @@ function TopicDesk({ topic, texts, voice, hasVoice, reload }: { topic: Suggestio
     setDraft("");
     show(saved.id);
   });
+  const translation = post && mine.find((t) => t.translation?.of === post.id);
+  const source = post?.translation && mine.find((t) => t.id === post.translation!.of);
+  const translating = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
+  const translate = () => {
+    if (!post || (translation && !confirm("Translate again? It replaces the translation, with your edits."))) return;
+    if (translation) forget(translation.id);
+    void act(() => translating.start(`/api/texts/${post.id}/translate`));
+  };
+  const written = useMemo(() => { const n = new Map<string, number>(); for (const t of texts.own) if (!t.translation) n.set(t.suggestionId, (n.get(t.suggestionId) ?? 0) + 1); return n; }, [texts]);
   const about = [topic.summary, topic.whyItMatters].filter(Boolean);
   const dirty = !!post && text !== post.text;
 
@@ -243,11 +272,13 @@ function TopicDesk({ topic, texts, voice, hasVoice, reload }: { topic: Suggestio
       <div className="texts-desk-head">
         <a className="texts-back" href={projectHref("/texts")}>← <span>All topics</span></a>
         <h2>{topic.title}</h2>
+        <div className="row"><TopicMarks s={topic} /><WorkOnPost s={topic} variant="outline" label="Make a video" reload={() => void reloadTopics()} /></div>
+        <TopicLinks s={topic} topics={topics} written={written} />
         {about.length ? <details open={!research}><summary>What the topic is about</summary>{about.map((p, i) => <p key={i}>{p}</p>)}</details> : null}
       </div>
       <div className="texts-desk">
         <section className="texts-write" aria-label="My post">
-          {own.length ? <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t, i) => ({ value: t.id, label: <><span>Post {own.length - i}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} /> : null}
+          {own.length ? <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t) => ({ value: t.id, label: <><span>{nameOf(t)}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} /> : null}
           <textarea ref={field} className="texts-field" aria-label={post ? "My post" : "Write your post"} value={text} placeholder="In your own words. One topic can have several posts." onSelect={() => { placed.current = true; }} onChange={(e) => setText(e.target.value)} />
           <Fits text={text} />
           <div className="row">
@@ -256,6 +287,14 @@ function TopicDesk({ topic, texts, voice, hasVoice, reload }: { topic: Suggestio
             {post && dirty ? <Button variant="ghost" onClick={() => forget(post.id)}>Undo changes</Button> : null}
             {post ? <Button variant="ghost" className="texts-end" onClick={() => { if (confirm("Delete this post? This can't be undone.")) void act(async () => { await api(`/api/texts/${post.id}`, "DELETE"); forget(post.id); show("new"); await reload(); }); }}>Delete post</Button> : null}
           </div>
+          {post && !post.translation ? (
+            <div className="row">
+              <Button variant="outline" size="sm" disabled={translating.running || dirty} title={dirty ? "Save your changes first." : undefined} onClick={translate}>{translating.running ? "Translating…" : translationTarget(post.text) === "en" ? "Translate into English" : "Translate into Russian"}</Button>
+              <Doer task="translate" />
+              {translation ? <Button variant="link" size="sm" onClick={() => show(translation.id)}>See the translation</Button> : null}
+            </div>
+          ) : null}
+          {source && source.text !== post?.translation?.from ? <p className="social-over small">You changed the post after this translation was made.</p> : null}
           {err ? <div className="error">{err}</div> : null}
           {post ? <Versions key={post.id} own={post} dirty={dirty} style={voice?.styles.find((s) => s.id === post.styleId)?.name} reload={reload} /> : null}
         </section>
@@ -312,7 +351,7 @@ function Versions({ own, dirty, style, reload }: { own: OwnText; dirty: boolean;
           {JSON.stringify(set) !== saved ? <div><Button variant="outline" size="sm" onClick={() => act(() => api(`/api/texts/${own.id}`, "PUT", { set }))}>Save versions</Button></div> : null}
         </>
       ) : <p className="muted small">Nothing yet. Where your text fits, it goes out word for word.</p>}
-      <p className="muted small">{style ? <><span>Style in your voice:</span> <b>{style}</b></> : null}{awaitsLearning(own) ? <span>Not in the voice yet</span> : null}</p>
+      <p className="muted small">{style ? <><span>Style in your voice:</span> <b>{style}</b></> : null}{own.translation ? <span>A translation. The voice doesn't learn from it.</span> : awaitsLearning(own) ? <span>Not in the voice yet</span> : null}</p>
     </div>
   );
 }
@@ -329,6 +368,7 @@ const BASIS: Record<TopicResearch["facts"]["numbers"][number]["basis"], string> 
 function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, insert, start, reload }: { topic: Suggestion; research?: TopicResearch; sets: ExampleSet[]; hasVoice: boolean; tab: Material; setTab: (tab: Material) => void; text: string; insert: (piece: string) => void; start: (example: string) => void; reload: () => Promise<void> }) {
   const [shape, setShape] = usePersistent<ExampleShape>("exampleShape", "variants");
   const [inVoice, setInVoice] = usePersistent("examplesInVoice", true);
+  const [focus, setFocus] = usePersistent(`textFocus.${topic.id}`, "");
   const [err, setErr] = useState("");
   const failed = (j: Job) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); };
   const collecting = useJob(failed);
@@ -336,14 +376,18 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
   const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); } catch (e) { setErr((e as Error).message); } };
   const collect = () => {
     if (research && !confirm("Collect again? The new facts and ideas replace these. Your notes stay.")) return;
-    void act(() => collecting.start("/api/texts/research", { suggestionId: topic.id }));
+    void act(() => collecting.start("/api/texts/research", { suggestionId: topic.id, focus }));
   };
-  const write = (idea?: string) => act(() => writing.start("/api/texts/examples", { suggestionId: topic.id, shape, idea, voice: hasVoice && inVoice }));
+  const write = (idea?: string) => act(() => writing.start("/api/texts/examples", { suggestionId: topic.id, shape, idea, focus, voice: hasVoice && inVoice }));
+  const thinking = useJob(failed);
+  const suggest = () => act(() => thinking.start("/api/texts/ideas", { suggestionId: topic.id, focus }));
+  const focusField = <label>What to write about<textarea className="texts-focus" rows={2} value={focus} placeholder="Optional. For example: one post for each service, with what it is, what it offers, its price and what went wrong" onChange={(e) => setFocus(e.target.value)} /></label>;
   const total = sets.reduce((n, s) => n + s.examples.length, 0);
   const tabLabel = (name: string, count: number) => <><span>{name}</span>{count ? <span className="texts-count">{count}</span> : null}</>;
   const invite = (
     <div className="texts-invite">
       <p>The agent reads the commits, the code and your conversations with agents about this work. It returns facts with figures and several posts you could write.</p>
+      {focusField}
       <div className="row"><Button disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect facts and post ideas"}</Button><Doer task="research" /></div>
       <p className="muted small">One longer run.</p>
     </div>
@@ -355,10 +399,16 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
       </div>
       <div className="texts-material-body" key={tab}>
         {err ? <div className="error small">{err}</div> : null}
+        {tab === "ideas" && research ? (
+          <div className="texts-example-tools">
+            {focusField}
+            <div className="row"><Button variant="outline" size="sm" disabled={thinking.running} onClick={suggest}>{thinking.running ? "Looking for ideas…" : "Suggest other ideas"}</Button><Doer task="ideas" /></div>
+          </div>
+        ) : null}
         {tab === "ideas" ? research ? research.ideas.map((idea, i) => {
           const made = sets.filter((s) => s.idea === idea.title).length;
           return (
-            <details key={`${research.writtenAt}-${i}`} className="texts-fold" name="texts-idea" open={i === 0}>
+            <details key={`${research.writtenAt}-${idea.title}`} className="texts-fold" name="texts-idea" open={i === 0}>
               <summary><span className="texts-mark tone-violet">{i + 1}</span><span className="texts-fold-title">{idea.title}</span></summary>
               <p>{idea.angle}</p>
               {idea.opening ? <div><div className="label">First line</div><Take className="texts-opening" value={idea.opening} text={text} insert={insert} /></div> : null}
@@ -375,6 +425,7 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
         {tab === "examples" ? (
           <>
             <div className="texts-example-tools">
+              {focusField}
               <div className="row">
                 <Button variant={total ? "outline" : "default"} size="sm" disabled={writing.running} onClick={() => write()}>{writing.running ? "Writing examples…" : total ? "Write more examples" : "Write examples"}</Button>
                 <Doer task="examples" />
@@ -396,6 +447,7 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
                   <span className="muted small grow">{set.idea ? <span>{set.idea}</span> : set.shape === "series" ? "Series" : "Separate posts"} · {shortTime(set.createdAt)}{set.by ? <> · <span>{byName(set.by)}</span></> : null}</span>
                   <Button variant="ghost" size="xs" title="Delete examples" onClick={() => { if (confirm("Delete these examples?")) void act(async () => { await api(`/api/texts/examples/${set.id}`, "DELETE"); await reload(); }); }}>Delete</Button>
                 </div>
+                {set.focus ? <p className="muted small">{set.focus}</p> : null}
                 {set.examples.map((e, i) => (
                   <details key={i} className="texts-fold" name="texts-example" open={k === 0 && i === 0}>
                     <summary><span className="texts-mark tone-blue">{i + 1}</span><span className="texts-fold-title">{e.angle}</span><span className="texts-count">{[...e.text].length}</span></summary>

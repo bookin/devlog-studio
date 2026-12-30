@@ -56,7 +56,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
     }
     {
       const w = await import("../server/writing.js");
-      const topic = { id: "topic-texts", createdAt: "2026-11-03T10:00:00Z", workDate: "2026-11-03", title: "Topic", hook: "", summary: "", whyItMatters: "", kind: "other", appeal: 3, recommendedFormat: "either", sources: { commits: [], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "", status: "proposed" } as import("../shared/types.js").Suggestion;
+      const topic = { id: "topic-texts", createdAt: "2026-11-03T10:00:00Z", workDate: "2026-11-03", title: "Topic", hook: "", summary: "", whyItMatters: "", kind: "other", appeal: 3, sources: { commits: [], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "", status: "proposed" } as import("../shared/types.js").Suggestion;
       await store.insertSuggestion(one.id, topic);
       await store.insertSuggestion(two.id, { ...topic, id: "topic-two" });
       const first = await w.addOwnText(one.id, topic.id, "  Yay, one click.  ");
@@ -107,6 +107,23 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
         assert.equal((await w.listExampleSets(one.id))[0].idea, "The price");
         await assert.rejects(w.writeExamples(topic.id, "variants", quiet, undefined, agent({}), { idea: "Gone" }), /no longer in the topic/);
 
+        const more2: string[] = [];
+        const idea = (title: string) => ({ title, angle: "a", opening: "o", facts: [] });
+        await w.suggestIdeas(topic.id, "One post for each service", quiet, undefined, agent({ ideas: [idea("Service A"), idea("The price"), idea("Service A")] }, more2));
+        assert.match(more2[0], /"The price"[\s\S]*comes before every other rule[\s\S]*One post for each service/);
+        assert.deepEqual((await w.listResearch(one.id))[0].ideas.map((i) => i.title), ["Service A", "The price"], "new ideas come first, and a known title isn't added twice");
+        await assert.rejects(w.suggestIdeas(topic.id, "", quiet, undefined, agent({ ideas: [idea("The price")] })), /no new ideas/);
+        const aimed: string[] = [];
+        await w.writeExamples(topic.id, "variants", quiet, undefined, agent({ examples: [{ angle: "Aimed", text: "Five" }] }, aimed), { focus: "Only the price" });
+        assert.match(aimed[0], /Only the price$/);
+        assert.equal((await w.listExampleSets(one.id))[0].focus, "Only the price");
+
+        await w.translateOwnText(first.id, quiet, undefined, agent({ text: "Ура, один клик." }));
+        await w.translateOwnText(first.id, quiet, undefined, agent({ text: "Ура, всего один клик." }));
+        const translated = (await w.listOwnTexts(one.id)).filter((x) => x.translation);
+        assert.deepEqual(translated.map((x) => [x.text, x.translation!.of, x.suggestionId]), [["Ура, всего один клик.", first.id, topic.id]], "translating again replaces the translation");
+        await assert.rejects(w.translateOwnText(translated[0].id, quiet, undefined, agent({ text: "x" })), /translation already/);
+
         const saved = await w.saveTextAgents({ research: { agent: "codex", model: "model-x" } });
         assert.deepEqual(saved.resolved.research, { agent: "codex", model: "model-x" });
         assert.deepEqual(saved.resolved.examples, saved.defaultBy, "a task without a choice follows the global settings");
@@ -148,7 +165,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
         assert.equal(idle.length, 0, "nothing new needs no agent");
       });
       await w.deleteOwnText(one.id, second.id);
-      assert.equal((await w.listOwnTexts(one.id)).length, 1);
+      assert.equal((await w.listOwnTexts(one.id)).filter((x) => !x.translation).length, 1);
     }
     {
       const { execFileSync } = await import("node:child_process");
@@ -185,7 +202,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
           assert.match(feedPrompt("evidence.json", day(1), []), /You help an author turn their daily news brief/);
           let calls = 0;
           const lines: string[] = [];
-          const write = (async ({ prompt }: { prompt: string }) => { if (!/Leave out internal notes: reminders/.test(prompt)) return { output: { suggestions: [] } }; calls++; return { output: { suggestions: [{ title: "Headline", duplicateOf: "", hook: "h", summary: "s", whyItMatters: "w", kind: "news", appeal: 5, recommendedFormat: "short", workDate: day(1), commits: ["bogus"], files: [], notes: [], materials: [], suggestedShots: [] }] } }; }) as never;
+          const write = (async ({ prompt }: { prompt: string }) => { if (!/Leave out internal notes: reminders/.test(prompt)) return { output: { suggestions: [] } }; calls++; return { output: { suggestions: [{ title: "Headline", duplicateOf: "", hook: "h", summary: "s", whyItMatters: "w", kind: "news", appeal: 5, workDate: day(1), commits: ["bogus"], files: [], notes: [], materials: [], suggestedShots: [] }] } }; }) as never;
           await runProposals((l) => lines.push(l), undefined, write);
           await runProposals((l) => lines.push(l), undefined, write);
           assert.equal(lines.filter((l) => l.startsWith("Collecting evidence")).length, 2, "each check reads the work since the last check");
@@ -478,7 +495,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
       const file = /JSON file: ([^\r\n]+)/.exec(opts.prompt)![1];
       const evidence = JSON.parse(fs.readFileSync(file, "utf8"));
       ranges.push([...new Set(evidence.commits.map((c: { sourceId: string }) => c.sourceId))] as string[]);
-      return { agent: "claude", output: { suggestions: [{ title: "Weekly work", duplicateOf: evidence.existingSuggestions[0]?.id ?? "", hook: "", summary: "Work across repositories", whyItMatters: "", kind: "other", appeal: 3, recommendedFormat: "either", workDate: testDate, commits: evidence.commits.slice(0, 2).map(commitRef), files: [], notes: [], materials: [], suggestedShots: [] }] } };
+      return { agent: "claude", output: { suggestions: [{ title: "Weekly work", duplicateOf: evidence.existingSuggestions[0]?.id ?? "", hook: "", summary: "Work across repositories", whyItMatters: "", kind: "other", appeal: 3, workDate: testDate, commits: evidence.commits.slice(0, 2).map(commitRef), files: [], notes: [], materials: [], suggestedShots: [] }] } };
     }) as typeof import("../server/agent.js").runAgent;
     await inContext({ projectId: one.id }, () => runBackfill(testDate, testDate, false, () => {}, undefined, fakeWriter));
     assert.ok((await inContext({ projectId: one.id }, backfilledWeeks)).length);
@@ -668,7 +685,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
     const archived = structuredClone(getProject(one.id).settings);
     archived.sources.push({ id: "source-history", label: "History", path: process.cwd(), contentGlobs: [], archived: true });
     await saveProject(one.id, archived);
-    const suggestion = { id: "suggestion-history", createdAt: note.createdAt, workDate: note.date, title: "History", hook: "", summary: "", whyItMatters: "", kind: "other" as const, appeal: 3, recommendedFormat: "either" as const, sources: { commits: ["source-history:abcdef0"], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "", status: "proposed" as const };
+    const suggestion = { id: "suggestion-history", createdAt: note.createdAt, workDate: note.date, title: "History", hook: "", summary: "", whyItMatters: "", kind: "other" as const, appeal: 3, sources: { commits: ["source-history:abcdef0"], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "", status: "proposed" as const };
     await store.insertSuggestion(one.id, suggestion);
     await store.updateSuggestions(one.id, [suggestion.id], (items) => { items[0].title = "Edited archived source"; });
     await assert.rejects(store.getSuggestions(two.id, [suggestion.id]), /not found/);

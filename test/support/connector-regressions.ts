@@ -26,7 +26,7 @@ import { backfillPrompt, discoveryPrompt, sessionReviewPrompt, storyDraftPrompt 
 import { generateIllustration } from "../../server/imagegen.js";
 import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "../../server/shots.js";
 import { collectCommits } from "../../server/discovery.js";
-import { acceptStoryDraft, askQuestions, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript } from "../../server/pipeline.js";
+import { acceptStoryDraft, askQuestions, createPost, discardStoryDraft, draftStory, listStoryDrafts, resolveProposedEdit, revertPost, runSessionReview, sameTitleSuggestion, sessionReviewInfo, sharedCommitsSuggestion, writeArticle, writeSocialTexts, writeSocialText, generateScript, joinSuggestions } from "../../server/pipeline.js";
 import { spawnCollect, type runAgent } from "../../server/agent.js";
 
 const emptyPost = (id: string, patch: Partial<Post> = {}): Post => ({ id, title: "Topic", createdAt: "2026-11-04T00:00:00.000Z", suggestionIds: [], materialIds: [], outputs: ["portrait"], outputDirs: [], outputStages: {}, brief: "", questions: [], scripts: {}, narration: {}, renders: {}, stage: "questions", ...patch });
@@ -106,7 +106,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
   });
 
   await t.test("a session informs a post's agents only through its summary, and an excluded one never does", async () => {
-    await store.insertSuggestion(pid, { id: "sug-shop", title: "Shop", summary: "S", whyItMatters: "", highlights: "", workDate: "2026-11-03", hook: "", kind: "other", appeal: 3, recommendedFormat: "either", suggestedShots: [], materialIds: [], createdAt: "2026-11-04T00:00:00.000Z", status: "approved", sources: { commits: [`${sid}:abc1234def`], files: [], notes: [] } } as never);
+    await store.insertSuggestion(pid, { id: "sug-shop", title: "Shop", summary: "S", whyItMatters: "", highlights: "", workDate: "2026-11-03", hook: "", kind: "other", appeal: 3, suggestedShots: [], materialIds: [], createdAt: "2026-11-04T00:00:00.000Z", status: "approved", sources: { commits: [`${sid}:abc1234def`], files: [], notes: [] } } as never);
     const post = emptyPost("ep-activity", { suggestionIds: ["sug-shop"] });
     await store.savePost(pid, post);
     const sessionId = "claude-sessions:one:2026-11-03";
@@ -149,13 +149,13 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     const reviewed = (id: string, visibility: ActivityRecord["visibility"] = "private") => ({ ...session(id, [], visibility), date: "2026-10-14" });
     await saveRecord(pid, reviewed("claude-sessions:review:2026-10-14"));
     await saveRecord(pid, { ...reviewed("claude-sessions:review-excluded:2026-10-14", "excluded"), visibilityChosen: true });
-    const add = async (id: string, title: string, status: Suggestion["status"]) => store.insertSuggestion(pid, { id, createdAt: "2026-10-14T00:00:00Z", workDate: "2026-10-14", title, hook: "Old hook", summary: "Old summary", whyItMatters: "Old why", kind: "other", appeal: 3, recommendedFormat: "either", sources: { commits: [], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "Mine", status });
+    const add = async (id: string, title: string, status: Suggestion["status"]) => store.insertSuggestion(pid, { id, createdAt: "2026-10-14T00:00:00Z", workDate: "2026-10-14", title, hook: "Old hook", summary: "Old summary", whyItMatters: "Old why", kind: "other", appeal: 3, sources: { commits: [], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "Mine", status });
     await add("sr-open", "Open topic", "proposed");
     await add("sr-covered", "Covered topic", "approved");
     await add("sr-used", "Used topic", "used");
     await add("sr-dismissed", "Dismissed topic", "dismissed");
     const session_id = "claude-sessions:review:2026-10-14";
-    const raw = (title: string) => ({ title, duplicateOf: "", hook: "New", summary: title, whyItMatters: "", kind: "story", appeal: 3, recommendedFormat: "short", workDate: "2026-10-14", commits: [], files: [], notes: [], materials: [], suggestedShots: [], sessions: [session_id, "claude-sessions:foreign:2026-10-14"] });
+    const raw = (title: string) => ({ title, duplicateOf: "", hook: "New", summary: title, whyItMatters: "", kind: "story", appeal: 3, workDate: "2026-10-14", commits: [], files: [], notes: [], materials: [], suggestedShots: [], sessions: [session_id, "claude-sessions:foreign:2026-10-14"] });
     const edit = (suggestionId: string) => ({ suggestionId, hook: "New hook", summary: "New summary", whyItMatters: "New why", reason: "The sessions show the real difficulty.", commits: [], sessions: [session_id] });
     // The project's source is this repository, so its uncommitted files need a folder of their own.
     const clips = path.join(process.cwd(), "session-review-clips");
@@ -218,7 +218,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
 
 
   await t.test("a story draft changes nothing until it is accepted, and then replaces only what was chosen", async () => {
-    const add = (id: string, title: string, status: Suggestion["status"], extra: Partial<Suggestion> = {}) => store.insertSuggestion(pid, { id, createdAt: "2026-09-14T00:00:00Z", workDate: "2026-09-14", title, hook: "h", summary: "s", whyItMatters: "w", kind: "story", appeal: 3, recommendedFormat: "short", sources: { commits: [], files: [], notes: [] }, materialIds: ["mat-activity"], suggestedShots: [], highlights: "", status, ...extra });
+    const add = (id: string, title: string, status: Suggestion["status"], extra: Partial<Suggestion> = {}) => store.insertSuggestion(pid, { id, createdAt: "2026-09-14T00:00:00Z", workDate: "2026-09-14", title, hook: "h", summary: "s", whyItMatters: "w", kind: "story", appeal: 3, sources: { commits: [], files: [], notes: [] }, materialIds: ["mat-activity"], suggestedShots: [], highlights: "", status, ...extra });
     await add("st-retell", "Old angle", "proposed", { publishDate: "2026-12-01" });
     await add("st-overlap", "Overlap", "approved");
     await add("st-keep", "Keep me", "proposed");
@@ -236,7 +236,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
       assert.equal(evidence.existingSuggestions.find((x: { id: string }) => x.id === "st-used").inPost, true);
       assert.ok(Array.isArray(evidence.posts));
       return { agent: "claude", output: {
-        suggestion: { title: "New angle", duplicateOf: "", hook: "New hook", summary: "New summary", whyItMatters: "New why", kind: "tech", appeal: 4, recommendedFormat: "short", workDate: "2030-01-01", commits: ["not-a-commit"], files: ["a.cs"], notes: [], materials: ["unknown-material"], sessions: [session_id, "unknown-session"] },
+        suggestion: { title: "New angle", duplicateOf: "", hook: "New hook", summary: "New summary", whyItMatters: "New why", kind: "tech", appeal: 4, workDate: "2030-01-01", commits: ["not-a-commit"], files: ["a.cs"], notes: [], materials: ["unknown-material"], sessions: [session_id, "unknown-session"] },
         absorbs: [{ suggestionId: "st-overlap", reason: "Same story" }, { suggestionId: "st-keep", reason: "Close" }, { suggestionId: "st-used", reason: "Published" }, { suggestionId: "st-dismissed", reason: "Gone" }, { suggestionId: "unknown", reason: "?" }, { suggestionId: "st-retell", reason: "Agent says" }],
         related: [{ title: "A post", reason: "Told before" }],
         leftOut: [{ item: "A finding", reason: "Off topic" }],
@@ -273,13 +273,13 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.deepEqual(await inProject(listStoryDrafts), []);
     await assert.rejects(inProject(() => acceptStoryDraft(id, [])), /no longer exists/);
 
-    const plain = await inProject(() => draftStory({ description: "Another", from: "2026-09-01", to: "2026-09-30", commits: [], notes: [], materialIds: [] }, () => {}, undefined, (async () => ({ agent: "claude", output: { suggestion: { title: "Alone", duplicateOf: "", hook: "", summary: "", whyItMatters: "", kind: "story", appeal: 1, recommendedFormat: "short", workDate: "2026-09-20", commits: [], files: [], notes: [], materials: [], sessions: [] }, absorbs: [], related: [], leftOut: [], unsupported: [], shots: [] } })) as unknown as typeof runAgent));
+    const plain = await inProject(() => draftStory({ description: "Another", from: "2026-09-01", to: "2026-09-30", commits: [], notes: [], materialIds: [] }, () => {}, undefined, (async () => ({ agent: "claude", output: { suggestion: { title: "Alone", duplicateOf: "", hook: "", summary: "", whyItMatters: "", kind: "story", appeal: 1, workDate: "2026-09-20", commits: [], files: [], notes: [], materials: [], sessions: [] }, absorbs: [], related: [], leftOut: [], unsupported: [], shots: [] } })) as unknown as typeof runAgent));
     const count = (await store.listSuggestions(pid)).length;
     await inProject(() => discardStoryDraft(plain));
     assert.deepEqual(await inProject(listStoryDrafts), []);
     assert.equal((await store.listSuggestions(pid)).length, count, "discarding adds nothing");
     await store.saveMaterial(pid, { ...(await store.getMaterials(pid, ["mat-activity"]))[0], id: "mat-story" });
-    const again = await inProject(() => draftStory({ description: "Once more", from: "2026-09-01", to: "2026-09-30", commits: [], notes: [], materialIds: ["mat-activity", "mat-story"] }, () => {}, undefined, (async () => ({ agent: "claude", output: { suggestion: { title: "Alone", duplicateOf: "", hook: "", summary: "", whyItMatters: "", kind: "story", appeal: 1, recommendedFormat: "short", workDate: "2026-09-20", commits: [], files: [], notes: [], materials: [], sessions: [] }, absorbs: [], related: [], leftOut: [], unsupported: [], shots: [{ description: "Have it", materialId: "mat-story" }] } })) as unknown as typeof runAgent));
+    const again = await inProject(() => draftStory({ description: "Once more", from: "2026-09-01", to: "2026-09-30", commits: [], notes: [], materialIds: ["mat-activity", "mat-story"] }, () => {}, undefined, (async () => ({ agent: "claude", output: { suggestion: { title: "Alone", duplicateOf: "", hook: "", summary: "", whyItMatters: "", kind: "story", appeal: 1, workDate: "2026-09-20", commits: [], files: [], notes: [], materials: [], sessions: [] }, absorbs: [], related: [], leftOut: [], unsupported: [], shots: [{ description: "Have it", materialId: "mat-story" }] } })) as unknown as typeof runAgent));
     assert.deepEqual((await inProject(listStoryDrafts))[0].shots, [{ description: "Have it", materialId: "mat-story" }]);
     await store.deleteMaterial(pid, "mat-story");
     const alone = await inProject(() => acceptStoryDraft(again, []));
@@ -288,7 +288,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.equal((await store.listSuggestions(pid)).length, count + 1, "accepting without replacing touches nothing else");
   });
   await t.test("an identical title is a repeat, and shared commits only hint at one", () => {
-    const base = { createdAt: "", workDate: "2026-10-14", hook: "", summary: "", whyItMatters: "", kind: "other" as const, appeal: 3, recommendedFormat: "either" as const, materialIds: [], suggestedShots: [], highlights: "" };
+    const base = { createdAt: "", workDate: "2026-10-14", hook: "", summary: "", whyItMatters: "", kind: "other" as const, appeal: 3, materialIds: [], suggestedShots: [], highlights: "" };
     const live: Suggestion = { ...base, id: "live", title: "Live", status: "proposed", sources: { commits: ["s:aaaaaaa1111", "s:bbbbbbb2222"], files: [], notes: [] } };
     const gone: Suggestion = { ...base, id: "gone", title: "Gone", status: "dismissed", sources: { commits: ["s:ccccccc3333"], files: [], notes: [] } };
     const merged: Suggestion = { ...base, id: "merged", title: "Live", status: "merged", sources: { commits: [], files: [], notes: [] } };
@@ -319,7 +319,7 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.deepEqual(Object.keys((await store.getValue<{ cursor: object }>(pid, "activityCursor:claude"))!.cursor), ["b.jsonl"]);
 
     await saveProject(pid, { ...before, sources: [...before.sources, extra] });
-    await store.insertSuggestion(pid, { id: "sug-accident", title: "Cited", summary: "", whyItMatters: "", highlights: "", workDate: "2026-11-03", hook: "", kind: "other", appeal: 1, recommendedFormat: "either", suggestedShots: [], materialIds: [], createdAt: "2026-11-04T00:00:00.000Z", status: "proposed", sources: { commits: [`${extra.id}:feed1234`], files: [], notes: [] } } as never);
+    await store.insertSuggestion(pid, { id: "sug-accident", title: "Cited", summary: "", whyItMatters: "", highlights: "", workDate: "2026-11-03", hook: "", kind: "other", appeal: 1, suggestedShots: [], materialIds: [], createdAt: "2026-11-04T00:00:00.000Z", status: "proposed", sources: { commits: [`${extra.id}:feed1234`], files: [], notes: [] } } as never);
     assert.equal((await sourceUsage(pid))[extra.id], 1);
     await assert.rejects(saveProject(pid, before), /archive it instead/);
     await saveProject(pid, { ...before, sources: [...before.sources, { ...extra, archived: true }] });
@@ -637,12 +637,51 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     assert.match(stderr, /signed out/);
   });
 
+  await t.test("a set joins topics without taking them away, and an agent gets the topics with it", async () => {
+    const WEEK = { from: "2026-09-07", to: "2026-09-13" };
+    const before = new Set((await store.listSuggestions(pid)).map((s) => s.id));
+    await saveRecord(pid, { ...session("claude-sessions:sets:2026-09-09", []), date: "2026-09-09" });
+    const raw = (title: string) => ({ title, duplicateOf: "", summary: `About ${title}`, whyItMatters: "", kind: "feature", appeal: 2, video: "none", workDate: "2026-09-09", commits: [], files: [], notes: [], materials: [], sessions: [] });
+    const review = (suggestions: unknown[], sets: unknown[]) => inProject(() => runSessionReview(WEEK.from, WEEK.to, true, () => {}, undefined, (async () => ({ agent: "claude", output: { covered: [], edits: [], suggestions, sets } })) as unknown as typeof runAgent));
+    const added = async () => new Map((await store.listSuggestions(pid)).filter((s) => !before.has(s.id)).map((s) => [s.title, s]));
+    const three = { title: "One voice test, three providers", summary: "They compare.", video: "short", topics: ["provider ONE", "Provider two", "Unknown"] };
+    await review([raw("Provider one"), raw("Provider two")], [three, { ...three, title: "Alone", topics: ["Provider one", "Unknown"] }, { ...three, title: "Same again" }]);
+    let all = await added();
+    assert.deepEqual([...all.keys()].sort(), ["One voice test, three providers", "Provider one", "Provider two"], "a set needs two topics and isn't stored twice");
+    const id = (title: string) => all.get(title)!.id;
+    assert.deepEqual(all.get(three.title)!.parts, [id("Provider one"), id("Provider two")]);
+    assert.equal(all.get(three.title)!.video, "short");
+    assert.equal(all.get("Provider one")!.status, "proposed", "the topics stay");
+
+    await review([raw("Provider three")], [{ ...three, topics: ["Provider three"] }]);
+    all = await added();
+    assert.deepEqual(all.get(three.title)!.parts, [id("Provider one"), id("Provider two"), id("Provider three")], "a later topic joins the open set");
+
+    const [whole] = await store.getTopics(pid, [id(three.title)]);
+    assert.match(whole.summary, /They compare\.[\s\S]*Provider one \(2026-09-09\): About Provider one[\s\S]*Provider three/);
+
+    await inProject(async () => {
+      const same = await joinSuggestions([id("Provider three"), id("Provider one"), id("Provider two")]);
+      assert.equal(same.id, id(three.title), "the same topics give the set that exists");
+      const own = await joinSuggestions([id("Provider one"), id("Provider two")], "My own pair");
+      assert.equal(own.title, "My own pair");
+      await assert.rejects(joinSuggestions([id("Provider one")]), /at least two/);
+      const post = await createPost([own.id], ["portrait"]);
+      assert.equal(post.title, "My own pair");
+      assert.equal((await added()).get("Provider one")!.postId, undefined, "a video of a set leaves its topics free");
+    });
+    await query("DELETE FROM posts WHERE project_id = $1 AND data->>'title' = 'My own pair'", [pid]);
+    await query("DELETE FROM suggestions WHERE project_id = $1 AND id <> ALL($2)", [pid, [...before]]);
+    await query("DELETE FROM activity WHERE project_id = $1 AND id = 'claude-sessions:sets:2026-09-09'", [pid]);
+  });
+
   await t.test("topic prompts ask for the earlier state, and only the agent's own proposals are sized for one post", async () => {
     await inProject(async () => {
       const own = [discoveryPrompt("e.json", []), backfillPrompt("e.json", "2026-01-01", "2026-01-07", []), sessionReviewPrompt("e.json", "2026-01-01", "2026-01-07", [])];
       const asked = storyDraftPrompt("e.json", "2026-01-01", "2026-01-07", "The shop", false);
       for (const prompt of [...own, asked]) assert.match(prompt, /check what was there before its first commit/);
       for (const prompt of own) assert.match(prompt, /One finished piece of work/);
+      for (const prompt of own) assert.doesNotMatch(prompt, /first spoken sentence|suggestedShots/, "the collector leaves the telling to the agents after it");
       assert.doesNotMatch(asked, /One finished piece of work/);
     });
   });
