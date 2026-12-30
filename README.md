@@ -96,6 +96,20 @@ Long work (progress checks, backfills, questions, scripts, captures, narration, 
 10. **Social.** **Write social texts** has the agent write posts for Threads, X, Telegram and Instagram from the post's topics, answers and materials, in Russian and in English. Each language is written on its own, not translated. It needs no video and no connected account: you edit the texts, copy them and post them yourself. Threads and X always get a single post that is complete on its own. Under **Longer version**, choose whether they also get a post with replies: **Agent decides** adds one only when the story has more to tell. Each text shows its length against the platform's limit, and texts that don't fit are shortened with one more agent run. Instagram also gets a plan for a carousel when one picture isn't enough. The same run asks for the pictures under **Pictures for these posts**: one for the posts, and one for each carousel slide that no material can show. These requests are apart from the shots of the video. They are still pictures in 4:5, and writing the texts again replaces the slides nobody made yet. Finished materials serve both. Studio does not put the slide texts on the pictures.
 11. **Publish.** Add the post's destinations: Bluesky, LinkedIn, a folder or a Git-based site. **Write text** has the agent write a short text for Bluesky (up to 300 characters) or LinkedIn (up to 3,000). Approve each destination to send it (see **Publishing elsewhere** below).
 
+### Your own posts
+
+**Texts** is for posts you write yourself. It needs no post, video or connected account.
+
+- **Topics** lists the project's suggestions as **To write** and **Written**. You can add a topic of your own. A topic can have several posts, and its entry in the list shows how many.
+- **Collect facts and post ideas** has the agent gather everything about a topic: how it was, what happened, how it works, figures with how far each can be trusted, cost, failures and what only you know. It also proposes 4 to 6 posts the topic could become. It reads the commits, the code and your conversations with coding agents, including the agents' answers, where measurements and failures usually are. Studio reads these from the session logs for this run, removes known secret formats and absolute paths, and stores the messages only in the run's evidence in `cache/`. Sessions you excluded stay out. Your notes under **Add or correct** outrank the facts and stay when you collect again.
+- **Write this post** writes one idea twice, short and detailed. **Write examples** writes separate posts with different angles or a series. After facts are collected, these runs use them and read no files. Take facts and structure from the examples, or choose **Start from this** to edit one. Earlier examples stay until you delete them.
+- **Fit to platforms** makes versions of your post for Threads, X, Telegram and Instagram. Your text goes out word for word where it fits. The agent only shortens or splits it for platforms with a smaller limit, so a short post needs no agent run.
+- **My voice** covers all projects:
+  - **Posts I like** holds other people's posts, from a link or pasted. Studio reads public Telegram channels, Bluesky, single posts on X and blog pages. Other social networks don't let programs read posts, so paste the text. **Work out what makes them good** reads all new ones in one agent run and notes what you can borrow.
+  - **Learn from new posts** reads your own new and changed posts in one agent run, sorts them into styles and records the habits of each. This run sends your posts from every project to the agent's provider.
+  - Examples follow both while **In my voice** is on.
+- **Who does what** sets the agent and model of each task on this page, for all projects. A task without a choice uses the global settings. The name next to a button says who will do it, and facts and examples say who made them. Nothing on this page runs without a click.
+
 **Theme.** Under **Project settings > Theme**, **Edit theme…** opens the project's look beside a looping preview of a title, bullets, a polaroid stack and the ending, in either format. The preview uses the values as you edit them. The theme covers:
 
 - the slide colours: background, its highlight and edge, wash, text, accent and photo frame. The label over footage uses the background colour with the text colour on it, and swaps the two when the footage is dark behind it;
@@ -347,7 +361,7 @@ Each video format gets its own script and its own editor captures, rendered nati
 
 | Where | Content |
 |---|---|
-| Postgres | Settings (including the ElevenLabs key), suggestions, notes, materials metadata, posts with their articles and short texts, agent runs with their evidence |
+| Postgres | Settings (including the ElevenLabs key), suggestions, notes, materials metadata, posts with their articles and short texts, your own posts with their examples, topic facts, posts you like and voice, agent runs with their evidence |
 | Garage | Material files with thumbnails and previews, editor captures, narration audio, draft renders, archived finals |
 | `output/` | Final videos and upload text, ready to post |
 | `cache/` | Disposable working files: agent evidence, downloads, render inputs |

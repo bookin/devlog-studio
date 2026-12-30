@@ -10,7 +10,7 @@ import type { Material, Post } from "../shared/types";
 type RunFn = (url: string, body?: object) => Promise<void>;
 
 /** One text that is posted as a unit: editable, with its length and a copy button. */
-function Piece({ label, platform, value, onChange, onRemove, rows = 4 }: { label: string; platform: SocialPlatform; value: string; onChange: (v: string) => void; onRemove?: () => void; rows?: number }) {
+export function Piece({ label, platform, value, onChange, onRemove, rows = 4 }: { label: string; platform: SocialPlatform; value: string; onChange: (v: string) => void; onRemove?: () => void; rows?: number }) {
   const [note, setNote] = useState("");
   const length = socialLength(platform, value);
   const limit = SOCIAL_LIMIT[platform];
@@ -31,7 +31,8 @@ function Piece({ label, platform, value, onChange, onRemove, rows = 4 }: { label
   );
 }
 
-function ChainCard({ title, platform, value, onChange }: { title: string; platform: "threads" | "x"; value: ChainText; onChange: (v: ChainText) => void }) {
+/** `noChain` replaces the hint on getting a longer version, where the reader can't ask for one. */
+export function ChainCard({ title, platform, value, onChange, noChain }: { title: string; platform: "threads" | "x"; value: ChainText; onChange: (v: ChainText) => void; noChain?: string }) {
   const setPart = (i: number, text: string) => onChange({ ...value, chain: value.chain.map((t, k) => (k === i ? text : t)) });
   return (
     <div className="materials-box">
@@ -45,7 +46,7 @@ function ChainCard({ title, platform, value, onChange }: { title: string; platfo
             <Piece key={i} label={i ? `Reply ${i}` : "Post"} platform={platform} value={text} onChange={(v) => setPart(i, v)} onRemove={value.chain.length > 2 ? () => onChange({ ...value, chain: value.chain.filter((_, k) => k !== i) }) : undefined} />
           ))}
         </details>
-      ) : <p className="muted small">No longer version: one post says it all. To get one anyway, choose <b>Always</b> under <b>Longer version</b> and rewrite.</p>}
+      ) : noChain ? <p className="muted small">{noChain}</p> : <p className="muted small">No longer version: one post says it all. To get one anyway, choose <b>Always</b> under <b>Longer version</b> and rewrite.</p>}
     </div>
   );
 }

@@ -550,6 +550,59 @@ export async function readSessionImages(connector: "claude-sessions" | "codex-se
   return next;
 }
 
+/** A message of a session as an agent run may read it. */
+export interface TalkLine { recordId: string; at: string; who: "developer" | "agent"; text: string }
+const TALK_LENGTH = 3000;
+
+/** What the agent told the developer in a log line. Thinking, tool calls and tool output stay out. */
+function agentWords(tool: SessionDigest["tool"], o: Record<string, any>): string {
+  if (tool === "claude") {
+    if (o.type !== "assistant" || o.isSidechain || !Array.isArray(o.message?.content)) return "";
+    return o.message.content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("\n");
+  }
+  const p = o.payload;
+  if (o.type !== "event_msg" || !p) return "";
+  if (p.type === "agent_message" && typeof p.message === "string") return p.message;
+  if (p.type === "item_completed" && p.item?.type === "AgentMessage" && Array.isArray(p.item.content)) return p.item.content.map((c: { text?: string }) => c.text ?? "").join("\n");
+  return "";
+}
+
+/**
+ * Reads the conversations behind stored session days, straight from the logs. Digests hold only the developer's prompts,
+ * but measurements and failures are usually in the agent's answers. Nothing read here is stored. A forked session repeats
+ * its parent's messages, so each message counts once.
+ */
+export async function readSessionTalk(project: Parameters<typeof sessionSources>[0], wanted: ActivityRecord[], terms: string[] = [], root = os.homedir()): Promise<TalkLine[]> {
+  const roots = (await sessionSources(project)).flatMap((s) => s.roots);
+  const lines = new Map<string, TalkLine>();
+  for (const connector of ["claude-sessions", "codex-sessions"] as const) {
+    const days = new Set(wanted.filter((r) => r.connector === connector).map((r) => r.id));
+    if (!days.size) continue;
+    const tool = connector === "claude-sessions" ? "claude" : "codex";
+    for (const f of tool === "claude" ? await claudeFiles(root) : await codexFiles(root)) {
+      if (f.file.includes(`${path.sep}subagents${path.sep}`) || ![...days].some((id) => id.startsWith(`${connector}:${f.sessionId}:`))) continue;
+      const add = (at: string, who: TalkLine["who"], words: string) => {
+        const recordId = `${connector}:${f.sessionId}:${localDate(at)}`;
+        const text = days.has(recordId) ? shorten(redact(withoutAbsolutePaths(words, roots), terms), TALK_LENGTH) : "";
+        if (text && !lines.has(`${at} ${text}`)) lines.set(`${at} ${text}`, { recordId, at, who, text });
+      };
+      const reader = new SessionReader(tool, f.sessionId, terms);
+      reader.prompt = (at, text) => {
+        const clean = cleanPrompt(text);
+        if (clean && !clean.startsWith("<") && !clean.startsWith("This session is being continued")) add(at, "developer", clean);
+      };
+      for await (const { line } of readLines(f.file)) {
+        if (!line) continue;
+        let o: Record<string, any>;
+        try { o = JSON.parse(line.toString("utf8")); } catch { continue; }
+        if (tool === "claude") readClaudeLine(reader, o); else readCodexLine(reader, o);
+        if (typeof o.timestamp === "string") add(o.timestamp, "agent", agentWords(tool, o));
+      }
+    }
+  }
+  return [...lines.values()].sort((a, b) => a.at.localeCompare(b.at));
+}
+
 /** Counts a project's sessions for a tool. A log from inside the sources needs only its start; another is read once for its work. */
 async function discoverSessions(connector: "claude-sessions" | "codex-sessions", project: Parameters<typeof sessionSources>[0], root = os.homedir()): Promise<SourceCandidate[]> {
   const sources = await sessionSources(project);

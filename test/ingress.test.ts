@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { collectSessions, commandsIn, digestHash, mergeDigests, readLines, type LoggedImage } from "../server/ingress/sessions.js";
+import { collectSessions, commandsIn, digestHash, mergeDigests, readLines, readSessionTalk, type LoggedImage } from "../server/ingress/sessions.js";
 import { redact, shorten, withoutAbsolutePaths } from "../server/ingress/redact.js";
 import { correlate, threadsOf } from "../server/ingress/correlate.js";
 import { collectForgejo, collectGithub, commitUrl, forgejoCall, githubRepo, parseRemote } from "../server/ingress/forge.js";
@@ -529,4 +529,35 @@ test("an image of a session that counts as other work says so", async () => {
     claudeTool(at(10, 1), "t1", "Edit", { file_path: path.join(path.parse(SOURCE).root, "other-project", "x.ts"), old_string: "a", new_string: "b" }),
   ]));
   assert.equal((await imagesOf("claude-sessions", root)).images[0].otherWork, true);
+});
+
+test("the conversation behind a session day holds both sides, without output, thinking or secrets", async () => {
+  const root = home("talk");
+  const project = { sources: [{ id: "s1", label: "Game", path: SOURCE, archived: false }] } as unknown as Parameters<typeof readSessionTalk>[0];
+  const says = (timestamp: string, text: string, extra: object = {}) => ({ type: "assistant", timestamp, cwd: SOURCE, message: { role: "assistant", content: [{ type: "thinking", thinking: "SECRET THOUGHT" }, { type: "text", text }] }, ...extra });
+  const rows = [
+    claudeUser(at(10), "How long did it take?"),
+    claudeTool(at(10, 1), "t1", "Bash", { command: "cat SECRET" }),
+    claudeResult(at(10, 2), "t1", "SECRET OUTPUT"),
+    says(at(10, 3), `80 minutes. See ${path.join(SOURCE, "src", "a.ts")}. api_key=abcdefabcdef1234567890 for Alice`),
+    says(at(10, 4), "SECRET SIDECHAIN", { isSidechain: true }),
+    says(at(10, 5, 4), "SECRET NEXT DAY"),
+  ];
+  const dir = path.join(root, ".claude", "projects", "e");
+  write(path.join(dir, "c1.jsonl"), lines(rows));
+  write(path.join(dir, "fork.jsonl"), lines(rows));
+  write(path.join(dir, "unrelated.jsonl"), lines([says(at(10), "SECRET UNRELATED")]));
+  const id = "01a1a7b1-a773-7100-8c42-98ecfb4d6983";
+  write(path.join(root, ".codex", "sessions", "2026", "11", "03", `rollout-2026-11-03T11-00-00-${id}.jsonl`), lines([
+    { type: "session_meta", timestamp: at(11), payload: { cwd: SOURCE, thread_source: "user" } },
+    { type: "event_msg", timestamp: at(11, 1), payload: { type: "agent_message", message: "Codex answers" } },
+  ]));
+  const record = (connector: string, session: string) => ({ id: `${connector}:${session}:2026-11-03`, connector, kind: "session", date: "2026-11-03" }) as unknown as ActivityRecord;
+  const talk = await readSessionTalk(project, [record("claude-sessions", "c1"), record("claude-sessions", "fork"), record("codex-sessions", id)], ["Alice"], root);
+  assert.deepEqual(talk.map((l) => l.who), ["developer", "agent", "agent"], "a fork's copy counts once");
+  assert.equal(talk[0].text, "How long did it take?");
+  assert.match(talk[1].text, /^80 minutes\./);
+  assert.equal(talk[2].text, "Codex answers");
+  const all = JSON.stringify(talk);
+  for (const hidden of ["SECRET", "abcdefabcdef1234567890", "Alice", SOURCE]) assert.equal(all.includes(hidden), false, hidden);
 });

@@ -236,7 +236,7 @@ export async function resumeDeletion(pid: string, io = cleanupIO) {
       const owned = await uploads("=");
       const shared = new Set(await uploads("<>"));
       await c.query("DELETE FROM video_stats WHERE video_id = ANY($1)", [owned.filter((id) => !shared.has(id))]);
-      for (const table of ["suggestions", "notes", "materials", "posts", "runs", "activity", "activity_links", "session_images", "source_files", "publications", "publication_stats"]) await c.query(`DELETE FROM ${table} WHERE project_id = $1`, [pid]);
+      for (const table of ["suggestions", "notes", "materials", "posts", "runs", "activity", "activity_links", "session_images", "source_files", "publications", "publication_stats", "own_texts", "example_sets", "topic_research"]) await c.query(`DELETE FROM ${table} WHERE project_id = $1`, [pid]);
       await c.query("DELETE FROM settings WHERE key LIKE $1", [`project:${pid}:%`]);
       manifest.rowsDeleted = true;
       await c.query("UPDATE projects SET data = $2 WHERE id = $1", [pid, { settings: p.settings, deletion: manifest }]);

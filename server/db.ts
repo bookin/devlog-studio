@@ -91,6 +91,18 @@ export async function migrate() {
     await c.query("UPDATE projects SET data = jsonb_set(data, '{settings,intake,propose}', 'true') WHERE data #>> '{settings,intake,feeds}' = 'true'");
     await c.query("UPDATE projects SET data = data #- '{settings,intake,feeds}' WHERE data #> '{settings,intake}' ? 'feeds'");
   });
+  await applyMigration(5, async (c) => {
+    for (const table of ["own_texts", "example_sets"]) {
+      await c.query(`CREATE TABLE ${table} (id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id), created_at timestamptz NOT NULL, data jsonb NOT NULL)`);
+      await c.query(`CREATE INDEX ${table}_project_id ON ${table} (project_id)`);
+    }
+  });
+  await applyMigration(6, async (c) => {
+    await c.query("CREATE TABLE topic_research (suggestion_id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id), created_at timestamptz NOT NULL, data jsonb NOT NULL)");
+    await c.query("CREATE INDEX topic_research_project_id ON topic_research (project_id)");
+    // The voice is one person's, so its samples belong to no project.
+    await c.query("CREATE TABLE voice_samples (id text PRIMARY KEY, created_at timestamptz NOT NULL, data jsonb NOT NULL)");
+  });
 }
 
 export async function applyMigration(version: number, work: (c: pg.PoolClient) => Promise<void>) {

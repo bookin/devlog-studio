@@ -1,5 +1,5 @@
 import { SHOT_KINDS, SOCIAL_SHOT_KINDS, type ShotKind } from "../shared/shots.js";
-import { SOCIAL_LANGUAGES } from "../shared/social.js";
+import { SOCIAL_LANGUAGES, type SocialPlatform } from "../shared/social.js";
 import type { CaptureTarget } from "../shared/projects.js";
 import { getProject } from "./projects.js";
 import fs from "node:fs";
@@ -12,6 +12,8 @@ import { CancelledError, currentJobSignal } from "./jobs.js";
 export interface AgentRun<T> {
   output: T;
   agent: AgentKind;
+  /** The model asked for. Without one, the CLI used its own default. */
+  model?: string;
   costUsd?: number;
 }
 
@@ -27,6 +29,8 @@ interface AgentOptions {
   prompt: string;
   schema: object;
   agent?: AgentKind;
+  /** Instead of the model in the global settings. */
+  model?: string;
   /** Image files the agent should look at (material previews). */
   images?: string[];
   log?: Log;
@@ -82,6 +86,7 @@ export function spawnCollect(cmd: string, args: string[], stdin: string, log?: L
 
 async function runClaude<T>(opts: AgentOptions): Promise<AgentRun<T>> {
   const c = config().agent.claude;
+  const model = opts.model ?? c.model;
   const args = [
     "-p",
     "--output-format",
@@ -99,8 +104,8 @@ async function runClaude<T>(opts: AgentOptions): Promise<AgentRun<T>> {
     "NotebookEdit",
   ];
   for (const source of getProject().settings.sources.filter((s) => !s.archived && s.id !== getProject().settings.primarySourceId)) args.push("--add-dir", source.path);
-  if (c.model) args.push("--model", c.model);
-  opts.log?.(`claude: running (${opts.prompt.length} chars prompt)`);
+  if (model) args.push("--model", model);
+  opts.log?.(`claude${model ? ` ${model}` : ""}: running (${opts.prompt.length} chars prompt)`);
   const { stdout, stderr, code } = await spawnCollect(c.executable, args, opts.prompt, opts.log);
   let parsed: { structured_output?: T; result?: string; is_error?: boolean; total_cost_usd?: number };
   try {
@@ -111,11 +116,12 @@ async function runClaude<T>(opts: AgentOptions): Promise<AgentRun<T>> {
   if (parsed.is_error || parsed.structured_output === undefined) {
     throw new Error(`claude returned no structured output: ${(parsed.result ?? stderr).slice(-2000)}`);
   }
-  return { output: parsed.structured_output, agent: "claude", costUsd: parsed.total_cost_usd };
+  return { output: parsed.structured_output, agent: "claude", ...(model ? { model } : {}), costUsd: parsed.total_cost_usd };
 }
 
 async function runCodex<T>(opts: AgentOptions): Promise<AgentRun<T>> {
   const c = config().agent.codex;
+  const model = opts.model ?? c.model;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "devlog-codex-"));
   const schemaFile = path.join(tmp, "schema.json");
   const outFile = path.join(tmp, "out.json");
@@ -132,14 +138,14 @@ async function runCodex<T>(opts: AgentOptions): Promise<AgentRun<T>> {
     "-o",
     outFile,
   ];
-  if (c.model) args.push("-m", c.model);
+  if (model) args.push("-m", model);
   for (const img of (opts.images ?? []).slice(0, 12)) args.push("-i", img);
   args.push("-");
-  opts.log?.(`codex: running (${opts.prompt.length} chars prompt)`);
+  opts.log?.(`codex${model ? ` ${model}` : ""}: running (${opts.prompt.length} chars prompt)`);
   try {
     const { stderr, code } = await spawnCollect(c.executable, args, opts.prompt, opts.log);
     if (!fs.existsSync(outFile)) throw new Error(`codex exited ${code}: ${stderr.slice(-2000)}`);
-    return { output: JSON.parse(fs.readFileSync(outFile, "utf8")) as T, agent: "codex" };
+    return { output: JSON.parse(fs.readFileSync(outFile, "utf8")) as T, agent: "codex", ...(model ? { model } : {}) };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -250,6 +256,29 @@ export const SHOT_REQUESTS_SCHEMA = strictObject({ requests: shotList(SHOT_KINDS
 const SOCIAL_PICTURES = shotList(SOCIAL_SHOT_KINDS, { slide: { type: "integer" } });
 export const SOCIAL_PICTURES_SCHEMA = strictObject({ requests: SOCIAL_PICTURES });
 export const SOCIAL_TEXTS_SCHEMA = strictObject({ ...Object.fromEntries(SOCIAL_LANGUAGES.map((lang) => [lang, SOCIAL_SET])), pictures: SOCIAL_PICTURES });
+export const EXAMPLES_SCHEMA = strictObject({ examples: { type: "array", items: strictObject({ angle: { type: "string" }, text: { type: "string" } }) } });
+export const RESEARCH_SCHEMA = strictObject({
+  facts: strictObject({
+    before: { type: "string" },
+    steps: { type: "array", items: strictObject({ date: { type: "string" }, text: { type: "string" }, source: { type: "string" } }) },
+    how: texts,
+    numbers: { type: "array", items: strictObject({ what: { type: "string" }, value: { type: "string" }, basis: { type: "string", enum: ["measured", "calculated", "estimated", "claimed"] }, source: { type: "string" } }) },
+    cost: texts,
+    setbacks: texts,
+    after: { type: "string" },
+    unknowns: texts,
+    keepOut: texts,
+  }),
+  ideas: { type: "array", items: strictObject({ title: { type: "string" }, angle: { type: "string" }, opening: { type: "string" }, facts: texts }) },
+});
+export const SAMPLES_SCHEMA = strictObject({ samples: { type: "array", items: strictObject({ id: { type: "string" }, summary: { type: "string" }, habits: texts }) } });
+/** Versions of the developer's text for the platforms it is too long for. */
+export const ADAPT_SCHEMA = (platforms: SocialPlatform[]) => strictObject(Object.fromEntries(platforms.map((p) => [p, p === "threads" || p === "x" ? CHAIN_TEXT : { type: "string" }])));
+export const VOICE_SCHEMA = strictObject({
+  common: texts,
+  styles: { type: "array", items: strictObject({ id: { type: "string" }, name: { type: "string" }, description: { type: "string" }, habits: texts }) },
+  texts: { type: "array", items: strictObject({ textId: { type: "string" }, style: { type: "string" } }) },
+});
 export const SHORTER_TEXTS_SCHEMA = strictObject({ texts: { type: "array", items: strictObject({ id: { type: "string" }, text: { type: "string" } }) } });
 export const SOCIAL_TEXT_SCHEMA = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
 

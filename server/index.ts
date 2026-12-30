@@ -1,4 +1,5 @@
 import { normalizeSocial } from "../shared/social.js";
+import { addOwnText, adaptOwnText, deleteExampleSet, deleteOwnText, editOwnText, learnVoice, listExampleSets, listOwnTexts, voiceOverview, writeExamples, addSample, deleteSample, editResearchNotes, listResearch, readSamples, researchTopic, agentFor, saveTextAgents, textAgentsInfo } from "./writing.js";
 import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "./shots.js";
 import crypto from "node:crypto";
 import type { StoryRequest } from "../shared/types.js";
@@ -277,6 +278,33 @@ projectApi.post(
     return updateSuggestions(projectId(), ids, (items) => items.forEach((s) => applyPatch(s, req.body.patch ?? {})));
   }),
 );
+// ---------- the developer's own texts ----------
+
+projectApi.get("/texts", h(async () => ({ own: await listOwnTexts(projectId()), examples: await listExampleSets(projectId()), research: await listResearch(projectId()) })));
+projectApi.post("/texts", h((req) => addOwnText(projectId(), String(req.body?.suggestionId ?? ""), req.body?.text)));
+projectApi.get("/texts/agents", h(() => textAgentsInfo()));
+projectApi.put("/texts/agents", h((req) => saveTextAgents(req.body)));
+projectApi.get("/texts/voice", h(() => voiceOverview()));
+projectApi.post("/texts/voice/learn", h((req) => startJob("voice", "global", async (log) => learnVoice(req.body?.all === true, log, undefined, await agentFor("voice")))));
+projectApi.post("/texts/examples", h(async (req) => {
+  const id = String(req.body?.suggestionId ?? "");
+  await getSuggestions(projectId(), [id]);
+  return startJob("examples", id, async (log) => writeExamples(id, req.body?.shape === "series" ? "series" : "variants", log, undefined, await agentFor("examples"), { idea: typeof req.body?.idea === "string" ? req.body.idea : undefined, voice: req.body?.voice === true }));
+}));
+projectApi.post("/texts/research", h(async (req) => {
+  const id = String(req.body?.suggestionId ?? "");
+  await getSuggestions(projectId(), [id]);
+  return startJob("research", id, async (log) => researchTopic(id, log, undefined, await agentFor("research")));
+}));
+projectApi.put("/texts/research/:id", h((req) => editResearchNotes(projectId(), param(req, "id"), req.body?.notes)));
+projectApi.post("/texts/samples", h((req) => addSample(req.body ?? {})));
+projectApi.post("/texts/samples/read", h((req) => startJob("samples", "global", async (log) => readSamples(log, undefined, await agentFor("samples")))));
+projectApi.delete("/texts/samples/:id", h((req) => deleteSample(param(req, "id"))));
+projectApi.delete("/texts/examples/:id", h((req) => deleteExampleSet(projectId(), param(req, "id"))));
+projectApi.put("/texts/:id", h((req) => editOwnText(projectId(), param(req, "id"), req.body ?? {})));
+projectApi.delete("/texts/:id", h((req) => deleteOwnText(projectId(), param(req, "id"))));
+projectApi.post("/texts/:id/adapt", h((req) => startJob("adapt", param(req, "id"), async (log) => adaptOwnText(param(req, "id"), log, undefined, await agentFor("adapt")))));
+
 projectApi.post("/suggestions/merge", h((req) => mergeSuggestions(req.body.ids as string[])));
 
 // ---------- materials ----------

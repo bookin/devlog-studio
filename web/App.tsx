@@ -1,4 +1,5 @@
 import { PostsPage } from "./PostsPage";
+import { TextsPage } from "./TextsPage";
 import { ActivityPage } from "./ActivityPage";
 import { CaptureTargetsContext } from "./project-context";
 import React, { useCallback, useEffect, useState } from "react";
@@ -53,7 +54,7 @@ export function App() {
       <select className="project-switcher" aria-label="Project" value={selected?.id ?? ""} onChange={(e) => { if (e.target.value === "new") setNewProject(true); else { const p = projects?.find((p) => p.id === e.target.value); if (p) location.hash = `#/p/${p.slug}/calendar`; } }}>
         <option value="" disabled>Choose project</option>{projects?.map((p) => <option key={p.id} value={p.id}>{p.settings.name}{p.deletion ? " — Deleting…" : ""}</option>)}<option value="new">New project…</option>
       </select>
-      <nav>{selected && <><a href={projectHref()}>Calendar</a><a href={projectHref("/activity")}>Activity</a><a href={projectHref("/posts")}>Posts</a><a href={projectHref("/materials")}>Materials</a><a href={projectHref("/stats")}>Statistics</a><a href={projectHref("/settings")}>Project settings</a></>}</nav>
+      <nav>{selected && <><a href={projectHref()}>Calendar</a><a href={projectHref("/activity")}>Activity</a><a href={projectHref("/texts")}>Texts</a><a href={projectHref("/posts")}>Posts</a><a href={projectHref("/materials")}>Materials</a><a href={projectHref("/stats")}>Statistics</a><a href={projectHref("/settings")}>Project settings</a></>}</nav>
       <a className="top-settings" href="#/settings">Global settings</a>
       <select className="w-auto" aria-label="Interface language" value={interfaceLanguage()} onChange={(e) => setInterfaceLanguage(e.target.value as WorkingLanguage)}>
         {WORKING_LANGUAGES.map((l) => <option key={l} value={l}>{WORKING_LANGUAGE_LABEL[l]}</option>)}
@@ -89,7 +90,7 @@ function ProjectContent({ project, path, reloadProjects, onState }: { project: P
   const post = /^\/post\/(.+)$/.exec(path);
   return <>
     {error && <div className="error">{error}</div>}
-    {!state ? <p className="muted pad">Loading…</p> : path === "/stats" ? <StatsPage /> : path === "/activity" ? <ActivityPage /> : path === "/posts" ? <PostsPage /> : path === "/materials" ? <MaterialsPage materials={state.materials} sources={project.settings.sources} reload={reload} /> : post ? <CaptureTargetsContext.Provider value={{ targets: project.settings.captureTargets, defaultId: project.settings.defaultCaptureTargetId }}><PostView id={post[1]} materials={state.materials} suggestions={state.suggestions} onChange={reload} /></CaptureTargetsContext.Provider> : <Calendar state={state} reload={reload} />}
+    {!state ? <p className="muted pad">Loading…</p> : path === "/stats" ? <StatsPage /> : path === "/activity" ? <ActivityPage /> : path === "/texts" || path.startsWith("/texts/") ? <TextsPage state={state} path={path} reload={reload} /> : path === "/posts" ? <PostsPage /> : path === "/materials" ? <MaterialsPage materials={state.materials} sources={project.settings.sources} reload={reload} /> : post ? <CaptureTargetsContext.Provider value={{ targets: project.settings.captureTargets, defaultId: project.settings.defaultCaptureTargetId }}><PostView id={post[1]} materials={state.materials} suggestions={state.suggestions} onChange={reload} /></CaptureTargetsContext.Provider> : <Calendar state={state} reload={reload} />}
   </>;
 }
 function NewProjectDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (p: Project) => Promise<void> }) {

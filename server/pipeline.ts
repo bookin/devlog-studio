@@ -18,7 +18,7 @@ import { activityContext, listRecords } from "./ingress/sync.js";
 import { feedContext, type FeedDetail } from "./ingress/feeds.js";
 import type { ActivityRecord } from "../shared/activity.js";
 import type { SessionDigest } from "../shared/activity.js";
-import { normalizeSocial, replacePiece, socialLength, SOCIAL_LIMIT, tooLong, type ChainChoice } from "../shared/social.js";
+import { normalizeSocial, replacePiece, socialLength, SOCIAL_LIMIT, tooLong, type ChainChoice, type SocialTexts } from "../shared/social.js";
 import { coHostDisclosure } from "../shared/cohost.js";
 import { articleImageChoices, imageRefs, slugOf } from "./egress/article.js";
 import { deletePostPublications, listPublications, updatePublication } from "./egress/publish.js";
@@ -81,7 +81,7 @@ import type { Presentation } from "../shared/types.js";
 const run = promisify(execFile);
 type Log = (line: string) => void;
 
-const logCost = (log: Log, costUsd?: number) => {
+export const logCost = (log: Log, costUsd?: number) => {
   if (costUsd) log(`API-equivalent cost $${costUsd.toFixed(2)} (counts against the CLI subscription, not billed separately)`);
 };
 
@@ -104,7 +104,7 @@ interface RawSuggestion {
   duplicateOf?: string;
 }
 
-function writeEvidence(runId: string, evidence: unknown): string {
+export function writeEvidence(runId: string, evidence: unknown): string {
   const dir = path.join(CACHE_DIR, "runs", runId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "evidence.json");
@@ -322,7 +322,7 @@ export const sessionReviewInfo = async () => {
   return { firstSession: sessions[0]?.date, processedWeeks: (await getValue<string[]>(projectId(), SESSION_REVIEWED)) ?? [] };
 };
 
-function sessionFacts(r: ActivityRecord) {
+export function sessionFacts(r: ActivityRecord) {
   const d = r.detail as SessionDigest;
   return { id: r.id, date: r.date, title: r.title, activeMinutes: d.activeMinutes.length, prompts: d.prompts, files: d.files.slice(0, SESSION_FILES), commits: d.commits, failedChecks: d.checks.filter((c) => !c.ok) };
 }
@@ -684,7 +684,7 @@ async function withFeeds(prompt: string, ep: Pick<Post, "suggestionIds">) {
 const QUESTION_SESSION_DAYS = 7;
 const daysBefore = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - days); return localDate(d); };
 /** The sessions linked to a post's topics, and those of the days before each topic was finished. */
-async function sessionsBehind(sugs: Suggestion[]) {
+export async function sessionsBehind(sugs: Suggestion[]) {
   const linked = new Set(sugs.flatMap((s) => s.sources.sessions ?? []));
   const spans = sugs.map((s) => ({ from: daysBefore(s.workDate, QUESTION_SESSION_DAYS), to: s.workDate }));
   return (await listRecords(projectId())).filter((r) => r.kind === "session" && r.visibility !== "excluded" && (linked.has(r.id) || spans.some((d) => r.date >= d.from && r.date <= d.to)));
@@ -824,7 +824,7 @@ export function normalizeScript(raw: { title: string; segments: RawSegment[]; me
   return { format, title: raw.title, segments, metadata: raw.metadata };
 }
 
-type WriteAgent = typeof runAgent;
+export type WriteAgent = typeof runAgent;
 
 /** Writes the post's article: a first draft, then a read-through. Questions and answers are shared with the post's videos. */
 export async function writeArticle(epId: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
@@ -884,18 +884,8 @@ export async function writeSocialText(publicationId: string, log: Log, agent?: A
   log("Text written.");
 }
 
-/** Writes the texts that the developer posts by hand, and has texts that don't fit their platform shortened once. */
-export async function writeSocialTexts(epId: string, chains: ChainChoice, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
-  const ep = await loadPost(projectId(), epId);
-  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
-  const mats = await materialsForAgent(await episodeMaterials(ep));
-  const { output, costUsd } = await write<Record<string, unknown>>({
-    prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains, await postPictures(ep, sugs, "social", true)),
-    schema: SOCIAL_TEXTS_SCHEMA, images: mats.images, agent, log,
-  });
-  logCost(log, costUsd);
-  const texts = normalizeSocial(output);
-  if (chains === "never") for (const set of Object.values(texts)) { set.threads.chain = []; set.x.chain = []; }
+/** Has the texts that don't fit their platform shortened, with one agent run at most. Changes them in place. */
+export async function shortenTexts(texts: SocialTexts["texts"], log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
   const long = tooLong(texts);
   if (long.length) {
     log(`Shortening ${long.length} text(s) that don't fit their platform…`);
@@ -912,6 +902,21 @@ export async function writeSocialTexts(epId: string, chains: ChainChoice, log: L
     }
     for (const p of tooLong(texts)) log(`Still too long: ${p.id}, ${socialLength(p.platform, p.text)} of ${SOCIAL_LIMIT[p.platform]} characters.`);
   }
+}
+
+/** Writes the texts that the developer posts by hand, and has texts that don't fit their platform shortened once. */
+export async function writeSocialTexts(epId: string, chains: ChainChoice, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
+  const ep = await loadPost(projectId(), epId);
+  const sugs = await getSuggestions(projectId(), ep.suggestionIds);
+  const mats = await materialsForAgent(await episodeMaterials(ep));
+  const { output, costUsd } = await write<Record<string, unknown>>({
+    prompt: socialTextsPrompt(ep, sugs, mats.lines, await activityContext(projectId(), ep), chains, await postPictures(ep, sugs, "social", true)),
+    schema: SOCIAL_TEXTS_SCHEMA, images: mats.images, agent, log,
+  });
+  logCost(log, costUsd);
+  const texts = normalizeSocial(output);
+  if (chains === "never") for (const set of Object.values(texts)) { set.threads.chain = []; set.x.chain = []; }
+  await shortenTexts(texts, log, agent, write);
   await updatePost(projectId(), epId, (e) => { e.social = { writtenAt: new Date().toISOString(), texts }; });
   await dropPlannedSlides(epId);
   await addProposedShots(epId, Array.isArray(output.pictures) ? output.pictures : [], log, "social");

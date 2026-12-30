@@ -55,6 +55,101 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
       await query("DELETE FROM activity WHERE project_id = $1", [one.id]);
     }
     {
+      const w = await import("../server/writing.js");
+      const topic = { id: "topic-texts", createdAt: "2026-11-03T10:00:00Z", workDate: "2026-11-03", title: "Topic", hook: "", summary: "", whyItMatters: "", kind: "other", appeal: 3, recommendedFormat: "either", sources: { commits: [], files: [], notes: [] }, materialIds: [], suggestedShots: [], highlights: "", status: "proposed" } as import("../shared/types.js").Suggestion;
+      await store.insertSuggestion(one.id, topic);
+      await store.insertSuggestion(two.id, { ...topic, id: "topic-two" });
+      const first = await w.addOwnText(one.id, topic.id, "  Yay, one click.  ");
+      const second = await w.addOwnText(one.id, topic.id, "b".repeat(300));
+      const other = await w.addOwnText(two.id, "topic-two", "From another project");
+      assert.equal(first.text, "Yay, one click.");
+      assert.equal((await w.listOwnTexts(one.id)).length, 2, "a topic can have several texts");
+      await assert.rejects(w.addOwnText(two.id, topic.id, "x"), /not found/, "a topic belongs to its project");
+      await assert.rejects(w.addOwnText(one.id, topic.id, " "), /empty/);
+      await assert.rejects(w.editOwnText(two.id, first.id, { text: "x" }), /not found/);
+      const agent = (output: unknown, prompts: string[] = []) => (async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { output, agent: "claude" }; }) as never;
+      const text = async (id: string) => (await w.listOwnTexts(one.id)).find((t) => t.id === id)!;
+      await inContext({ projectId: one.id }, async () => {
+        const quiet = () => {};
+        const calls: string[] = [];
+        await w.adaptOwnText(first.id, quiet, undefined, agent({}, calls));
+        assert.equal(calls.length, 0, "a text that fits needs no agent");
+        assert.equal((await text(first.id)).adapted?.set.telegram, "Yay, one click.");
+        await w.adaptOwnText(second.id, quiet, undefined, agent({ x: { single: "cut", chain: ["one", "two"] } }, calls));
+        assert.equal(calls.length, 1);
+        assert.deepEqual((await text(second.id)).adapted?.set.x, { single: "cut", chain: ["one", "two"] });
+
+        await w.writeExamples(topic.id, "variants", quiet, undefined, agent({ examples: [{ angle: "A number", text: "One" }, { angle: "Empty", text: " " }] }));
+        const more: string[] = [];
+        await w.writeExamples(topic.id, "series", quiet, undefined, agent({ examples: [{ angle: "Step", text: "Two" }] }, more));
+        assert.match(more[0], /"A number"/, "a new set is told which angles exist");
+        assert.deepEqual((await w.listExampleSets(one.id)).map((s) => s.examples.length), [1, 1], "earlier examples stay");
+
+        const facts = { before: "", steps: [], how: [], numbers: [{ what: "size", value: "11 KB", basis: "measured", source: "session" }], cost: [], setbacks: [], after: "", unknowns: [], keepOut: [] };
+        const ideas = [{ title: "The price", angle: "a", opening: "o", facts: ["11 KB"] }];
+        const noTalk = async () => [];
+        await assert.rejects(w.editResearchNotes(one.id, topic.id, "early"), /not found/);
+        await assert.rejects(w.researchTopic(topic.id, quiet, undefined, agent({ facts, ideas: [] }), noTalk), /no post ideas/);
+        assert.equal((await w.listResearch(one.id)).length, 0);
+        await w.researchTopic(topic.id, quiet, undefined, agent({ facts, ideas }), noTalk);
+        await w.editResearchNotes(one.id, topic.id, " It was free. ");
+        await assert.rejects(w.editResearchNotes(two.id, topic.id, "x"), /not found/, "research belongs to its project");
+        const again: string[] = [];
+        await w.researchTopic(topic.id, quiet, undefined, agent({ facts, ideas }, again), noTalk);
+        assert.match(again[0], /It was free\./, "the notes reach the next run");
+        const [research] = await w.listResearch(one.id);
+        assert.equal(research.notes, "It was free.", "collecting again keeps the notes");
+        const byIdea: string[] = [];
+        await w.writeExamples(topic.id, "series", quiet, undefined, agent({ examples: [{ angle: "Short", text: "Three" }] }, byIdea), { idea: "The price" });
+        assert.match(byIdea[0], /11 KB[\s\S]*It was free\.[\s\S]*Write this post/);
+        assert.match(byIdea[0], /don't open any files/);
+        assert.equal((await w.listExampleSets(one.id))[0].idea, "The price");
+        await assert.rejects(w.writeExamples(topic.id, "variants", quiet, undefined, agent({}), { idea: "Gone" }), /no longer in the topic/);
+
+        const saved = await w.saveTextAgents({ research: { agent: "codex", model: "model-x" } });
+        assert.deepEqual(saved.resolved.research, { agent: "codex", model: "model-x" });
+        assert.deepEqual(saved.resolved.examples, saved.defaultBy, "a task without a choice follows the global settings");
+        const used: Array<{ agent?: string; model?: string }> = [];
+        const spy = (async (opts: { agent?: string; model?: string }) => { used.push({ agent: opts.agent, model: opts.model }); return { output: { facts, ideas }, agent: opts.agent, model: opts.model }; }) as never;
+        await w.researchTopic(topic.id, quiet, undefined, await w.agentFor("research", spy), noTalk);
+        assert.deepEqual(used, [{ agent: "codex", model: "model-x" }]);
+        assert.deepEqual((await w.listResearch(one.id))[0].by, { agent: "codex", model: "model-x" }, "the result says who made it");
+
+        const load = async () => ({ title: "Telegram: example", posts: Array.from({ length: 30 }, (_, i) => `Post ${i}`) });
+        await assert.rejects(w.addSample({ note: "x" }, load), /Add a link or paste/);
+        const liked = await w.addSample({ url: "https://t.me/example", note: "dry" }, load);
+        assert.equal(liked.posts.length, 20);
+        const pasted = await w.addSample({ url: "https://example.com/p", text: "One\n---\nTwo" }, async () => { throw new Error("pasted text needs no download"); });
+        assert.deepEqual(pasted.posts, ["One", "Two"]);
+        await w.readSamples(quiet, undefined, agent({ samples: [{ id: liked.id, summary: "Calm and dry", habits: ["short"] }] }));
+        const reading: string[] = [];
+        await w.readSamples(quiet, undefined, agent({ samples: [] }, reading));
+        assert.ok(!reading[0].includes(liked.id) && reading[0].includes(pasted.id), "only new samples are read");
+        const inVoice: string[] = [];
+        await w.writeExamples(topic.id, "variants", quiet, undefined, agent({ examples: [{ angle: "Voice", text: "Four" }] }, inVoice), { voice: true });
+        assert.match(inVoice[0], /Calm and dry/);
+        await w.deleteSample(pasted.id);
+        assert.deepEqual((await w.voiceOverview()).samples.map((x) => x.id), [liked.id]);
+
+        assert.equal((await w.voiceOverview()).waiting, 3, "the voice covers every project");
+        await w.learnVoice(false, quiet, undefined, agent({ common: ["short"], styles: [{ id: "", name: "Dry", description: "d", habits: ["h"] }], texts: [{ textId: first.id, style: "dry" }, { textId: second.id, style: "Dry" }, { textId: other.id, style: "Unknown" }] }));
+        let info = await w.voiceOverview();
+        assert.equal(info.waiting, 1, "a text without a known style waits for the next run");
+        const dry = info.voice!.styles[0].id;
+        assert.equal((await text(first.id)).styleId, dry);
+        await w.editOwnText(one.id, first.id, { text: "Yay, two clicks." });
+        await w.learnVoice(false, quiet, undefined, agent({ common: [], styles: [{ id: "", name: "Calm", description: "", habits: [] }], texts: [{ textId: first.id, style: "Calm" }, { textId: other.id, style: "Calm" }] }));
+        info = await w.voiceOverview();
+        assert.equal(info.waiting, 0);
+        assert.ok(info.voice!.styles.some((s) => s.id === dry), "a style the agent left out stays");
+        const idle: string[] = [];
+        await w.learnVoice(false, quiet, undefined, agent({}, idle));
+        assert.equal(idle.length, 0, "nothing new needs no agent");
+      });
+      await w.deleteOwnText(one.id, second.id);
+      assert.equal((await w.listOwnTexts(one.id)).length, 1);
+    }
+    {
       const { execFileSync } = await import("node:child_process");
       const os = await import("node:os");
       const repo = fs.mkdtempSync(path.join(os.tmpdir(), "devlog-feed-"));
