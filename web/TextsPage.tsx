@@ -1,13 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Alert02Icon, BubbleChatQuestionIcon, ChartBarBigIcon, Clock01Icon, Coins01Icon, GitCompareIcon, Idea01Icon, InstagramIcon, NewTwitterIcon, Note01Icon, PencilEdit02Icon, SquareLock02Icon, TelegramIcon, ThreadsIcon, Tick02Icon, Wrench01Icon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
 import { SegTabs } from "@/components/seg-tabs";
 import { api, fmtDate, projectHref, shortTime, useJob, type AppState, type Job } from "./api";
 import { usePersistent } from "./persistent";
+import { interfaceLanguage } from "./interface-language";
 import { JOB_FINISHED } from "./JobDock";
 import { ChainCard, Piece } from "./SocialStep";
 import type { Suggestion } from "../shared/types";
 import { awaitsLearning, platformsToFit, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, TEXT_TASKS, type TextAgent, type TextAgentsInfo, type TextTask, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
-import type { SocialSet } from "../shared/social";
+import { SOCIAL_LIMIT, socialLength, type SocialPlatform, type SocialSet } from "../shared/social";
 
 interface Texts { own: OwnText[]; examples: ExampleSet[]; research?: TopicResearch[] }
 interface VoiceInfo { voice: Voice | null; samples?: VoiceSample[]; waiting: number; texts: Array<{ id: string; styleId?: string; text: string; createdAt: string }> }
@@ -51,10 +54,9 @@ export function TextsPage({ state, path, reload }: { state: AppState; path: stri
       </div>
       {err ? <div className="error">{err}</div> : null}
       {!texts || !voice || !agents ? (err ? null : <p className="muted">Loading…</p>) : onAgents ? <AgentsPanel info={agents} onSaved={setAgents} /> : onVoice ? <VoicePanel info={voice} reload={load} /> : (
-        <div className="texts-columns">
-          <TopicList topics={state.suggestions} texts={texts} current={id} reload={reload} />
-          {topic ? <TopicTexts key={topic.id} topic={topic} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} /> : <p className="muted">Choose a topic to write about it.</p>}
-        </div>
+        topic
+          ? <TopicDesk key={topic.id} topic={topic} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} />
+          : <TopicList topics={state.suggestions} texts={texts} reload={reload} />
       )}
     </div>
     </AgentsContext.Provider>
@@ -84,7 +86,7 @@ function AgentsPanel({ info, onSaved }: { info: TextAgentsInfo; onSaved: (info: 
         const { agent, model } = info.tasks[task];
         const models = agent ? [...new Set([...info.models[agent], ...(model ? [model] : [])])] : [];
         return (
-          <div key={task} className="materials-box">
+          <div key={task} className="texts-agent">
             <div><b>{TASK[task].name}</b><p className="muted small">{TASK[task].what}</p></div>
             <div className="row">
               <label className="inline-field">Agent
@@ -112,18 +114,30 @@ function AgentsPanel({ info, onSaved }: { info: TextAgentsInfo; onSaved: (info: 
   );
 }
 
-function TopicList({ topics, texts, current, reload }: { topics: Suggestion[]; texts: Texts; current?: string; reload: () => Promise<void> }) {
+type IconData = React.ComponentProps<typeof HugeiconsIcon>["icon"];
+const Icon = ({ icon, size = 16 }: { icon: IconData; size?: number }) => <HugeiconsIcon icon={icon} size={size} strokeWidth={1.8} aria-hidden="true" />;
+/** What a kind of material looks like: its colour and its icon. */
+type Tone = "blue" | "red" | "violet" | "green" | "sand" | "amber" | "grey";
+const Badge = ({ tone, icon, children }: { tone: Tone; icon: IconData; children: React.ReactNode }) => <span className={`texts-badge tone-${tone}`}><Icon icon={icon} size={13} /><span>{children}</span></span>;
+
+const draftKey = (topicId: string) => `textDraft.${topicId}`;
+const hasDraft = (topicId: string) => { try { return !!JSON.parse(localStorage.getItem(`devlog.${draftKey(topicId)}`) ?? '""').trim(); } catch { return false; } };
+
+function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Texts; reload: () => Promise<void> }) {
   const [filter, setFilter] = usePersistent<Filter>("textsFilter", "open");
   const [q, setQ] = useState("");
   const [title, setTitle] = useState("");
   const [err, setErr] = useState("");
-  const written = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const t of texts.own) counts.set(t.suggestionId, (counts.get(t.suggestionId) ?? 0) + 1);
-    return counts;
+  const work = useMemo(() => {
+    const count = <T extends { suggestionId: string }>(items: T[], size: (item: T) => number) => {
+      const counts = new Map<string, number>();
+      for (const t of items) counts.set(t.suggestionId, (counts.get(t.suggestionId) ?? 0) + size(t));
+      return counts;
+    };
+    return { written: count(texts.own, () => 1), examples: count(texts.examples, (s) => s.examples.length), ideas: count(texts.research ?? [], (r) => r.ideas.length) };
   }, [texts]);
   const shown = topics
-    .filter((s) => (written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged") || s.id === current)
+    .filter((s) => (work.written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged"))
     .filter((s) => !q || `${s.title} ${s.hook} ${s.summary}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => b.workDate.localeCompare(a.workDate) || b.appeal - a.appeal);
   const add = async () => {
@@ -135,199 +149,298 @@ function TopicList({ topics, texts, current, reload }: { topics: Suggestion[]; t
       location.hash = projectHref(`/texts/${s.id}`);
     } catch (e) { setErr((e as Error).message); }
   };
+  const day = (date: string, part: Intl.DateTimeFormatOptions) => new Date(`${date}T12:00:00`).toLocaleDateString(interfaceLanguage(), part);
   return (
-    <div className="texts-topics">
-      <SegTabs value={filter} onChange={setFilter} items={[{ value: "open", label: "To write" }, { value: "written", label: "Written" }, { value: "all", label: "All" }]} />
-      <input placeholder="Search" aria-label="Search topics" value={q} onChange={(e) => setQ(e.target.value)} />
-      <form className="row" onSubmit={(e) => { e.preventDefault(); if (title.trim()) void add(); }}>
-        <input className="grow" placeholder="A topic of your own" aria-label="A topic of your own" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Button variant="outline" size="sm" type="submit" disabled={!title.trim()}>Add</Button>
-      </form>
+    <div className="texts-list">
+      <div className="texts-list-tools">
+        <SegTabs value={filter} onChange={setFilter} items={[{ value: "open", label: "To write" }, { value: "written", label: "Written" }, { value: "all", label: "All" }]} />
+        <input type="search" placeholder="Search" aria-label="Search topics" value={q} onChange={(e) => setQ(e.target.value)} />
+        <form onSubmit={(e) => { e.preventDefault(); if (title.trim()) void add(); }}>
+          <input placeholder="A topic of your own" aria-label="A topic of your own" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <Button variant="outline" type="submit" disabled={!title.trim()}>Add</Button>
+        </form>
+      </div>
       {err ? <div className="error small">{err}</div> : null}
-      {shown.map((s) => (
-        <a key={s.id} className={`texts-topic ${s.id === current ? "current" : ""}`} aria-current={s.id === current ? "page" : undefined} href={projectHref(`/texts/${s.id}`)}>
-          <span>{s.title}</span>
-          <span className="muted small">{s.workDate}{written.has(s.id) ? <span className="tag texts-written">Written: {written.get(s.id)}</span> : null}</span>
-        </a>
-      ))}
+      <div>
+        {shown.map((s, i) => (
+          <a key={s.id} className={`texts-row ${s.workDate === shown[i - 1]?.workDate ? "" : "first"}`} href={projectHref(`/texts/${s.id}`)}>
+            <span className="texts-row-date" title={s.workDate}>{s.workDate === shown[i - 1]?.workDate ? null : <><b>{day(s.workDate, { day: "numeric" })}</b>{day(s.workDate, { month: "short" }).replace(".", "")}</>}</span>
+            <span className="texts-row-main">
+              <span className="texts-row-title">{s.title} <span className={`texts-kind k-${s.kind}`}>{s.kind}</span></span>
+              {s.hook ? <span className="texts-row-hook">{s.hook}</span> : null}
+            </span>
+            <span className="texts-row-state">
+              {work.written.has(s.id) ? <Badge tone="green" icon={Tick02Icon}>Written: {work.written.get(s.id)}</Badge> : null}
+              {hasDraft(s.id) ? <Badge tone="amber" icon={PencilEdit02Icon}>Draft</Badge> : null}
+              {work.ideas.has(s.id) ? <Badge tone="violet" icon={Idea01Icon}>Ideas: {work.ideas.get(s.id)}</Badge> : null}
+              {work.examples.has(s.id) ? <Badge tone="blue" icon={Note01Icon}>Examples: {work.examples.get(s.id)}</Badge> : null}
+            </span>
+          </a>
+        ))}
+      </div>
       {!shown.length ? <p className="muted">No topics here. The Calendar finds them in your work, or add your own above.</p> : null}
     </div>
   );
 }
 
-function TopicTexts({ topic, texts, voice, hasVoice, reload }: { topic: Suggestion; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
-  // Kept in the browser, so closing the page doesn't lose an unfinished post.
-  const [draft, setDraft] = usePersistent(`textDraft.${topic.id}`, "");
-  const [shape, setShape] = usePersistent<ExampleShape>("exampleShape", "variants");
-  const [inVoice, setInVoice] = usePersistent("examplesInVoice", true);
-  const [err, setErr] = useState("");
-  const research = texts.research?.find((r) => r.suggestionId === topic.id);
-  const job = useJob((j: Job) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
-  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); } catch (e) { setErr((e as Error).message); } };
+const PLATFORM_NAME: Record<SocialPlatform, string> = { x: "X", threads: "Threads", instagram: "Instagram", telegram: "Telegram" };
+const PLATFORM_ICON: Record<SocialPlatform, IconData> = { x: NewTwitterIcon, threads: ThreadsIcon, instagram: InstagramIcon, telegram: TelegramIcon };
+type Material = "ideas" | "facts" | "examples";
+
+/** Where one topic's posts are written: the text on one side, everything known about the topic on the other. */
+function TopicDesk({ topic, texts, voice, hasVoice, reload }: { topic: Suggestion; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
   const own = texts.own.filter((t) => t.suggestionId === topic.id);
   const sets = texts.examples.filter((s) => s.suggestionId === topic.id);
-  const write = (idea?: string) => act(() => job.start("/api/texts/examples", { suggestionId: topic.id, shape, idea, voice: hasVoice && inVoice }));
-  const start = (text: string) => {
-    if (draft.trim() && !confirm("Replace the text you are writing with this example?")) return;
-    setDraft(text);
-    document.getElementById("own-draft")?.focus();
+  const research = texts.research?.find((r) => r.suggestionId === topic.id);
+  // Kept in the browser, so closing the page doesn't lose an unfinished post or edit.
+  const [draft, setDraft] = usePersistent(draftKey(topic.id), "");
+  const [edits, setEdits] = usePersistent<Record<string, string>>(`textEdits.${topic.id}`, {});
+  const [active, setActive] = useState(() => (draft.trim() || !own.length ? "new" : own[0].id));
+  const [material, setMaterial] = useState<Material>("ideas");
+  const [err, setErr] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const placed = useRef(false);
+  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); } catch (e) { setErr((e as Error).message); } };
+
+  const post = own.find((t) => t.id === active);
+  const text = post ? edits[post.id] ?? post.text : draft;
+  const forget = (id: string) => setEdits(({ [id]: _, ...rest }) => rest);
+  const setText = (value: string) => { if (!post) setDraft(value); else if (value === post.text) forget(post.id); else setEdits((e) => ({ ...e, [post.id]: value })); };
+  const show = (id: string) => { placed.current = false; setActive(id); };
+
+  /** Puts a fact on its own line after the line with the cursor, or at the end. */
+  const insert = (piece: string) => {
+    const el = field.current;
+    if (!el) return;
+    const lineEnd = placed.current ? el.value.indexOf("\n", el.selectionEnd) : -1;
+    const at = lineEnd < 0 ? el.value.length : lineEnd;
+    el.setSelectionRange(at, at);
+    const before = el.value.slice(0, at);
+    const added = `${before && !before.endsWith("\n") ? "\n" : ""}${piece}`;
+    el.focus({ preventScroll: true });
+    // Typed in rather than set, so that undo takes it back.
+    if (!document.execCommand("insertText", false, added)) setText(before + added + el.value.slice(at));
+    placed.current = true;
   };
+  const start = (example: string) => {
+    if (draft.trim() && !confirm("Replace the text you are writing with this example?")) return;
+    setDraft(example);
+    show("new");
+    field.current?.focus();
+  };
+  const save = () => act(async () => {
+    if (post) { await api(`/api/texts/${post.id}`, "PUT", { text }); await reload(); forget(post.id); return; }
+    const saved = await api<OwnText>("/api/texts", "POST", { suggestionId: topic.id, text: draft });
+    await reload();
+    setDraft("");
+    show(saved.id);
+  });
+  const about = [topic.summary, topic.whyItMatters].filter(Boolean);
+  const dirty = !!post && text !== post.text;
+
   return (
-    <div className="texts-topic-page">
-      <div>
+    <div className="texts-desk-page">
+      <div className="texts-desk-head">
+        <a className="texts-back" href={projectHref("/texts")}>← <span>All topics</span></a>
         <h2>{topic.title}</h2>
-        {topic.summary ? <p>{topic.summary}</p> : null}
-        {topic.whyItMatters ? <p className="muted">{topic.whyItMatters}</p> : null}
+        {about.length ? <details open={!research}><summary>What the topic is about</summary>{about.map((p, i) => <p key={i}>{p}</p>)}</details> : null}
       </div>
-      {err ? <div className="error">{err}</div> : null}
-      <Research topic={topic} research={research} examples={sets} writing={job.running} onWrite={write} reload={reload} />
-      <div className="materials-box">
-        <label>{own.length ? "Write another post" : "Write your post"}<textarea id="own-draft" rows={9} value={draft} placeholder="In your own words. One topic can have several posts." onChange={(e) => setDraft(e.target.value)} /></label>
-        <div className="row">
-          <Button disabled={!draft.trim()} onClick={() => act(async () => { await api("/api/texts", "POST", { suggestionId: topic.id, text: draft }); setDraft(""); await reload(); })}>Save post</Button>
-          <span className="muted small">An unsaved text stays in this browser.</span>
-        </div>
-      </div>
-      {own.length ? <h3>My posts</h3> : null}
-      {own.map((t) => <OwnTextCard key={t.id} own={t} style={voice?.styles.find((s) => s.id === t.styleId)?.name} reload={reload} />)}
-      <h3>Examples</h3>
-      <div className="row">
-        <Button variant="outline" disabled={job.running} onClick={() => write()}>{job.running ? "Writing examples…" : sets.length ? "Write more examples" : "Write examples"}</Button>
-        <Doer task="examples" />
-        <label className="inline-field">As
-          <select value={shape} onChange={(e) => setShape(e.target.value as ExampleShape)}>
-            <option value="variants">separate posts</option>
-            <option value="series">a series</option>
-          </select>
-        </label>
-        {hasVoice ? <label className="inline-field"><input type="checkbox" checked={inVoice} onChange={(e) => setInVoice(e.target.checked)} />In my voice</label> : null}
-        <span className="muted small">{research ? "One agent run. It uses the collected facts." : "Collect the facts first, or the examples stay thin."}</span>
-      </div>
-      {sets.map((set) => (
-        <div key={set.id} className="materials-box">
+      <div className="texts-desk">
+        <section className="texts-write" aria-label="My post">
+          {own.length ? <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t, i) => ({ value: t.id, label: <><span>Post {own.length - i}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} /> : null}
+          <textarea ref={field} className="texts-field" aria-label={post ? "My post" : "Write your post"} value={text} placeholder="In your own words. One topic can have several posts." onSelect={() => { placed.current = true; }} onChange={(e) => setText(e.target.value)} />
+          <Fits text={text} />
           <div className="row">
-            <span className="muted small grow">{set.idea ? <span>{set.idea}</span> : set.shape === "series" ? "Series" : "Separate posts"} · {shortTime(set.createdAt)}{set.by ? <> · <span>{byName(set.by)}</span></> : null}</span>
-            <Button variant="ghost" size="sm" onClick={() => { if (confirm("Delete these examples?")) void act(async () => { await api(`/api/texts/examples/${set.id}`, "DELETE"); await reload(); }); }}>Delete examples</Button>
+            <Button disabled={!text.trim() || (!!post && !dirty)} onClick={save}>{post ? "Save changes" : "Save post"}</Button>
+            {post ? null : <span className="muted small">An unsaved text stays in this browser.</span>}
+            {post && dirty ? <Button variant="ghost" onClick={() => forget(post.id)}>Undo changes</Button> : null}
+            {post ? <Button variant="ghost" className="texts-end" onClick={() => { if (confirm("Delete this post? This can't be undone.")) void act(async () => { await api(`/api/texts/${post.id}`, "DELETE"); forget(post.id); show("new"); await reload(); }); }}>Delete post</Button> : null}
           </div>
-          {set.examples.map((e, i) => (
-            <div key={i} className="texts-example">
-              <div className="label">{i + 1}. <span>{e.angle}</span></div>
-              <p className="texts-body">{e.text}</p>
-              <div><Button variant="outline" size="xs" onClick={() => start(e.text)}>Start from this</Button></div>
-            </div>
-          ))}
-        </div>
-      ))}
+          {err ? <div className="error">{err}</div> : null}
+          {post ? <Versions key={post.id} own={post} dirty={dirty} style={voice?.styles.find((s) => s.id === post.styleId)?.name} reload={reload} /> : null}
+        </section>
+        <MaterialPanel topic={topic} research={research} sets={sets} hasVoice={hasVoice} tab={material} setTab={setMaterial} text={text} insert={insert} start={start} reload={reload} />
+      </div>
     </div>
   );
+}
+
+/** How the text stands against every platform's limit while it is being written. */
+function Fits({ text }: { text: string }) {
+  const trimmed = text.trim();
+  return (
+    <div className="texts-fits">
+      {(Object.keys(PLATFORM_NAME) as SocialPlatform[]).map((p) => {
+        const length = socialLength(p, trimmed), over = length > SOCIAL_LIMIT[p];
+        return <span key={p} className={over ? "over" : undefined} title={over ? "Too long for one post" : "Fits in one post"}><span className="texts-fit-name"><Icon icon={PLATFORM_ICON[p]} size={14} />{PLATFORM_NAME[p]}</span><span className="texts-fit-bar"><span style={{ transform: `scaleX(${Math.min(1, length / SOCIAL_LIMIT[p])})` }} /></span><span><b>{length}</b> / {SOCIAL_LIMIT[p]}</span></span>;
+      })}
+    </div>
+  );
+}
+
+/** A saved post's versions for the platforms, one at a time. */
+function Versions({ own, dirty, style, reload }: { own: OwnText; dirty: boolean; style?: string; reload: () => Promise<void> }) {
+  const [set, setSet] = useState<SocialSet | undefined>(own.adapted?.set);
+  const [platform, setPlatform] = usePersistent<SocialPlatform>("versionPlatform", "threads");
+  const [err, setErr] = useState("");
+  const saved = JSON.stringify(own.adapted?.set);
+  useEffect(() => setSet(own.adapted?.set), [saved, own.adapted?.writtenAt]);
+  const job = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
+  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); await reload(); } catch (e) { setErr((e as Error).message); } };
+  const fit = () => {
+    if (own.adapted && !confirm("Make the versions again? They replace the current ones, with your edits.")) return;
+    void act(() => job.start(`/api/texts/${own.id}/adapt`));
+  };
+  const change = (patch: Partial<SocialSet>) => set && setSet({ ...set, ...patch });
+  const needsAgent = platformsToFit(own.text).length > 0;
+  return (
+    <div className="texts-versions">
+      <div className="row">
+        <h3>For the platforms</h3>
+        {needsAgent ? <Doer task="adapt" /> : null}
+        <Button variant="outline" size="sm" className="texts-end" disabled={job.running || dirty} title="Your text goes out word for word where it fits. The agent only shortens or splits it for platforms with a smaller limit." onClick={fit}>{job.running ? "Fitting…" : own.adapted ? "Fit to platforms again" : "Fit to platforms"}</Button>
+      </div>
+      {err ? <div className="error small">{err}</div> : null}
+      {dirty ? <p className="muted small">Save your changes first.</p> : own.adapted && own.adapted.from !== own.text ? <p className="social-over small">You changed the post after these versions were made.</p> : null}
+      {set ? (
+        <>
+          <SegTabs value={platform} onChange={setPlatform} items={(["threads", "x", "telegram", "instagram"] as const).map((p) => ({ value: p, label: <><Icon icon={PLATFORM_ICON[p]} size={14} />{PLATFORM_NAME[p]}</> }))} />
+          {platform === "threads" ? <ChainCard title="Threads" platform="threads" value={set.threads} onChange={(threads) => change({ threads })} noChain="Your text fits in one post." /> : null}
+          {platform === "x" ? <ChainCard title="X (Twitter)" platform="x" value={set.x} onChange={(x) => change({ x })} noChain="Your text fits in one post." /> : null}
+          {platform === "telegram" ? <Piece label="Post" platform="telegram" rows={8} value={set.telegram} onChange={(telegram) => change({ telegram })} /> : null}
+          {platform === "instagram" ? <Piece label="Caption" platform="instagram" rows={8} value={set.instagram.caption} onChange={(caption) => change({ instagram: { ...set.instagram, caption } })} /> : null}
+          {JSON.stringify(set) !== saved ? <div><Button variant="outline" size="sm" onClick={() => act(() => api(`/api/texts/${own.id}`, "PUT", { set }))}>Save versions</Button></div> : null}
+        </>
+      ) : <p className="muted small">Nothing yet. Where your text fits, it goes out word for word.</p>}
+      <p className="muted small">{style ? <><span>Style in your voice:</span> <b>{style}</b></> : null}{awaitsLearning(own) ? <span>Not in the voice yet</span> : null}</p>
+    </div>
+  );
+}
+
+/** A piece of the material that goes into the post with one click. */
+function Take({ value, text, insert, className = "", children }: { value: string; text: string; insert: (piece: string) => void; className?: string; children?: React.ReactNode }) {
+  const used = text.includes(value);
+  return <button type="button" className={`texts-take ${className} ${used ? "used" : ""}`} title={used ? "Already in your post" : "Put it into your post"} onClick={() => insert(value)}><span aria-hidden="true" className="texts-take-mark">{used ? "✓" : "+"}</span><span className="texts-take-body">{children ?? value}</span></button>;
 }
 
 const BASIS: Record<TopicResearch["facts"]["numbers"][number]["basis"], string> = { measured: "measured", calculated: "calculated", estimated: "estimate", claimed: "not checked" };
 
-/** What is known about a topic, and the posts it could become. */
-function Research({ topic, research, examples, writing, onWrite, reload }: { topic: Suggestion; research?: TopicResearch; examples: ExampleSet[]; writing: boolean; onWrite: (idea: string) => void; reload: () => Promise<void> }) {
+/** Ideas, facts and examples of a topic, beside the post. */
+function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, insert, start, reload }: { topic: Suggestion; research?: TopicResearch; sets: ExampleSet[]; hasVoice: boolean; tab: Material; setTab: (tab: Material) => void; text: string; insert: (piece: string) => void; start: (example: string) => void; reload: () => Promise<void> }) {
+  const [shape, setShape] = usePersistent<ExampleShape>("exampleShape", "variants");
+  const [inVoice, setInVoice] = usePersistent("examplesInVoice", true);
   const [err, setErr] = useState("");
-  const [notes, setNotes] = useState(research?.notes ?? "");
-  useEffect(() => setNotes(research?.notes ?? ""), [research?.notes]);
-  const job = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
-  const collect = async () => {
+  const failed = (j: Job) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); };
+  const collecting = useJob(failed);
+  const writing = useJob((j) => { failed(j); if (j.status === "done") setTab("examples"); });
+  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); } catch (e) { setErr((e as Error).message); } };
+  const collect = () => {
     if (research && !confirm("Collect again? The new facts and ideas replace these. Your notes stay.")) return;
-    setErr("");
-    try { await job.start("/api/texts/research", { suggestionId: topic.id }); } catch (e) { setErr((e as Error).message); }
+    void act(() => collecting.start("/api/texts/research", { suggestionId: topic.id }));
   };
-  const saveNotes = async () => { setErr(""); try { await api(`/api/texts/research/${topic.id}`, "PUT", { notes }); await reload(); } catch (e) { setErr((e as Error).message); } };
-  const f = research?.facts;
-  const list = (title: string, items: string[]) => (items.length ? <div><div className="label">{title}</div><ul className="social-slides">{items.map((t, i) => <li key={i}>{t}</li>)}</ul></div> : null);
+  const write = (idea?: string) => act(() => writing.start("/api/texts/examples", { suggestionId: topic.id, shape, idea, voice: hasVoice && inVoice }));
+  const total = sets.reduce((n, s) => n + s.examples.length, 0);
+  const tabLabel = (name: string, count: number) => <><span>{name}</span>{count ? <span className="texts-count">{count}</span> : null}</>;
+  const invite = (
+    <div className="texts-invite">
+      <p>The agent reads the commits, the code and your conversations with agents about this work. It returns facts with figures and several posts you could write.</p>
+      <div className="row"><Button disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect facts and post ideas"}</Button><Doer task="research" /></div>
+      <p className="muted small">One longer run.</p>
+    </div>
+  );
   return (
-    <>
-      <div className="row">
-        <Button variant={research ? "outline" : "default"} disabled={job.running} onClick={collect}>{job.running ? "Collecting facts…" : research ? "Collect again" : "Collect facts and post ideas"}</Button>
-        <Doer task="research" />
-        <span className="muted small">{research ? <>Collected: {shortTime(research.writtenAt)}{research.by ? <> · <span>{byName(research.by)}</span></> : null}</> : "The agent reads the commits, the code and your conversations with agents about this work. One longer run."}</span>
+    <aside className="texts-material" aria-label="Material">
+      <div className="texts-material-tabs">
+        <SegTabs variant="line" value={tab} onChange={setTab} items={[{ value: "ideas", label: tabLabel("Ideas", research?.ideas.length ?? 0) }, { value: "facts", label: tabLabel("Facts", 0) }, { value: "examples", label: tabLabel("Examples", total) }]} />
       </div>
-      {err ? <div className="error small">{err}</div> : null}
-      {research && f ? (
-        <>
-          <h3>What you could post</h3>
-          {research.ideas.map((idea, i) => (
-            <div key={i} className="materials-box">
-              <div className="label">{i + 1}. <span>{idea.title}</span></div>
+      <div className="texts-material-body" key={tab}>
+        {err ? <div className="error small">{err}</div> : null}
+        {tab === "ideas" ? research ? research.ideas.map((idea, i) => {
+          const made = sets.filter((s) => s.idea === idea.title).length;
+          return (
+            <details key={`${research.writtenAt}-${i}`} className="texts-fold" name="texts-idea" open={i === 0}>
+              <summary><span className="texts-mark tone-violet">{i + 1}</span><span className="texts-fold-title">{idea.title}</span></summary>
               <p>{idea.angle}</p>
-              {idea.opening ? <p className="muted">{idea.opening}</p> : null}
-              <ul className="social-slides">{idea.facts.map((t, k) => <li key={k}>{t}</li>)}</ul>
+              {idea.opening ? <div><div className="label">First line</div><Take className="texts-opening" value={idea.opening} text={text} insert={insert} /></div> : null}
+              <div><div className="label">What to put in</div>{idea.facts.map((f, k) => <Take key={k} value={f} text={text} insert={insert} />)}</div>
               <div className="row">
-                <Button variant="outline" size="sm" disabled={writing} onClick={() => onWrite(idea.title)}>Write this post</Button>
+                <Button variant="outline" size="sm" disabled={writing.running} onClick={() => write(idea.title)}>{writing.running ? "Writing examples…" : "Show me an example"}</Button>
                 <Doer task="examples" />
-                {examples.some((s) => s.idea === idea.title) ? <span className="muted small">Its examples are below.</span> : null}
+                {made ? <Button variant="link" size="sm" onClick={() => setTab("examples")}>See its examples</Button> : null}
               </div>
+            </details>
+          );
+        }) : invite : null}
+        {tab === "facts" ? research ? <Facts topic={topic} research={research} text={text} insert={insert} reload={reload} act={act} footer={<><Button variant="outline" size="sm" disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect again"}</Button><Doer task="research" /></>} /> : invite : null}
+        {tab === "examples" ? (
+          <>
+            <div className="texts-example-tools">
+              <div className="row">
+                <Button variant={total ? "outline" : "default"} size="sm" disabled={writing.running} onClick={() => write()}>{writing.running ? "Writing examples…" : total ? "Write more examples" : "Write examples"}</Button>
+                <Doer task="examples" />
+              </div>
+              <div className="row">
+                <label className="inline-field">As
+                  <select value={shape} onChange={(e) => setShape(e.target.value as ExampleShape)}>
+                    <option value="variants">separate posts</option>
+                    <option value="series">a series</option>
+                  </select>
+                </label>
+                {hasVoice ? <label className="inline-field"><input type="checkbox" checked={inVoice} onChange={(e) => setInVoice(e.target.checked)} />In my voice</label> : null}
+              </div>
+              {research ? null : <p className="muted small">Collect the facts first, or the examples stay thin.</p>}
             </div>
-          ))}
-          <details className="materials-box" open>
-            <summary>All facts</summary>
-            <div className="texts-facts">
-              {f.before ? <div><div className="label">Before</div><p>{f.before}</p></div> : null}
-              {f.steps.length ? <div><div className="label">What happened</div><ul className="social-slides">{f.steps.map((s, i) => <li key={i}><span className="muted">{s.date}</span> <span>{s.text}</span> <span className="muted small">{s.source}</span></li>)}</ul></div> : null}
-              {list("How it works", f.how)}
-              {f.numbers.length ? <div><div className="label">Figures</div><div className="texts-numbers">{f.numbers.map((n, i) => <React.Fragment key={i}><span>{n.what}</span><b>{n.value}</b><span className="muted small"><span>{BASIS[n.basis]}</span> · <span>{n.source}</span></span></React.Fragment>)}</div></div> : null}
-              {list("Cost", f.cost)}
-              {list("What went wrong", f.setbacks)}
-              {f.after ? <div><div className="label">Now</div><p>{f.after}</p></div> : null}
-              {list("Only you know", f.unknowns)}
-              {list("Keep out of posts", f.keepOut)}
-            </div>
-          </details>
-          <div className="materials-box">
-            <label>Add or correct<textarea rows={3} value={notes} placeholder="Answers to the open questions, details the agent couldn't know, mistakes in the facts." onChange={(e) => setNotes(e.target.value)} /></label>
-            <div className="row"><Button variant="outline" size="sm" disabled={notes.trim() === (research.notes ?? "")} onClick={saveNotes}>Save notes</Button><span className="muted small">Your notes outrank the facts above.</span></div>
-          </div>
-        </>
-      ) : null}
-    </>
+            {sets.map((set, k) => (
+              <div key={set.id} className="texts-set">
+                <div className="row">
+                  <span className="muted small grow">{set.idea ? <span>{set.idea}</span> : set.shape === "series" ? "Series" : "Separate posts"} · {shortTime(set.createdAt)}{set.by ? <> · <span>{byName(set.by)}</span></> : null}</span>
+                  <Button variant="ghost" size="xs" title="Delete examples" onClick={() => { if (confirm("Delete these examples?")) void act(async () => { await api(`/api/texts/examples/${set.id}`, "DELETE"); await reload(); }); }}>Delete</Button>
+                </div>
+                {set.examples.map((e, i) => (
+                  <details key={i} className="texts-fold" name="texts-example" open={k === 0 && i === 0}>
+                    <summary><span className="texts-mark tone-blue">{i + 1}</span><span className="texts-fold-title">{e.angle}</span><span className="texts-count">{[...e.text].length}</span></summary>
+                    <p className="texts-body">{e.text}</p>
+                    <div><Button variant="outline" size="sm" onClick={() => start(e.text)}>Start from this</Button></div>
+                  </details>
+                ))}
+              </div>
+            ))}
+          </>
+        ) : null}
+      </div>
+    </aside>
   );
 }
 
-/** One post the developer wrote, with its versions for the platforms. */
-function OwnTextCard({ own, style, reload }: { own: OwnText; style?: string; reload: () => Promise<void> }) {
-  const [text, setText] = useState(own.text);
-  const [set, setSet] = useState<SocialSet | undefined>(own.adapted?.set);
-  const [open, setOpen] = useState(false);
-  const [err, setErr] = useState("");
-  useEffect(() => setText(own.text), [own.text]);
-  const saved = JSON.stringify(own.adapted?.set);
-  useEffect(() => setSet(own.adapted?.set), [saved, own.adapted?.writtenAt]);
-  const setDirty = JSON.stringify(set) !== saved;
-  const dirty = text !== own.text;
-  const job = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); else if (j.status === "done") setOpen(true); void reload(); });
-  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); await reload(); } catch (e) { setErr((e as Error).message); } };
-  const save = () => api(`/api/texts/${own.id}`, "PUT", { text });
-  const fit = () => {
-    if (own.adapted && !confirm("Make the versions again? They replace the current ones, with your edits.")) return;
-    void act(async () => { if (dirty) await save(); await job.start(`/api/texts/${own.id}/adapt`); });
+function Facts({ topic, research, text, insert, reload, act, footer }: { topic: Suggestion; research: TopicResearch; text: string; insert: (piece: string) => void; reload: () => Promise<void>; act: (work: () => Promise<unknown>) => Promise<void>; footer: React.ReactNode }) {
+  // Kept in the browser until saved, because the other tabs take this one off the page.
+  const [unsaved, setNotes] = usePersistent<string | null>(`notesDraft.${topic.id}`, null);
+  const notes = unsaved ?? research.notes ?? "";
+  const notesField = useRef<HTMLTextAreaElement>(null);
+  const f = research.facts;
+  const take = (value: string, children?: React.ReactNode, key?: React.Key) => <Take key={key ?? value} value={value} text={text} insert={insert}>{children}</Take>;
+  const fold = (title: string, tone: Tone, icon: IconData, count: number, body: React.ReactNode, open = false) => (count ? <details className={`texts-fold tone-${tone}`} open={open}><summary><span className={`texts-mark tone-${tone}`}><Icon icon={icon} /></span><span className="texts-fold-title">{title}</span><span className="texts-count">{count}</span></summary>{body}</details> : null);
+  const list = (items: string[]) => <div>{items.map((t, i) => take(t, undefined, i))}</div>;
+  const answer = (question: string) => {
+    setNotes(`${notes.trim() ? `${notes.trim()}\n\n` : ""}${question}\n`);
+    requestAnimationFrame(() => { const el = notesField.current; el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); el?.scrollIntoView({ block: "center" }); });
   };
-  const change = (patch: Partial<SocialSet>) => set && setSet({ ...set, ...patch });
   return (
-    <div className="materials-box">
-      <div className="muted small">{shortTime(own.createdAt)}{style ? <span className="tag texts-written">{style}</span> : null}{awaitsLearning(own) ? <span className="tag texts-written">Not in the voice yet</span> : null}</div>
-      <textarea aria-label="My post" rows={Math.min(16, Math.max(4, text.split("\n").length + 2))} value={text} onChange={(e) => setText(e.target.value)} />
-      <div className="row">
-        <Button variant="outline" size="sm" disabled={!dirty || !text.trim()} onClick={() => act(save)}>Save changes</Button>
-        <Button variant="outline" size="sm" disabled={job.running || !text.trim()} title="Your text goes out word for word where it fits. The agent only shortens or splits it for platforms with a smaller limit." onClick={fit}>{job.running ? "Fitting…" : own.adapted ? "Fit to platforms again" : "Fit to platforms"}</Button>
-        {platformsToFit(text.trim()).length ? <Doer task="adapt" /> : null}
-        {own.adapted ? <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide versions" : "Show versions"}</Button> : null}
-        <Button variant="ghost" size="sm" onClick={() => { if (confirm("Delete this post? This can't be undone.")) void act(() => api(`/api/texts/${own.id}`, "DELETE")); }}>Delete post</Button>
+    <>
+      {fold("Figures", "blue", ChartBarBigIcon, f.numbers.length, <div className="texts-figures">{f.numbers.map((n, i) => <Take key={i} className={`texts-figure basis-${n.basis} ${n.value.length > 12 ? "long" : ""}`} value={`${n.what}: ${n.value}`} text={text} insert={insert}><b>{n.value}</b><span>{n.what}</span><small title={n.source}>{BASIS[n.basis]}</small></Take>)}</div>, true)}
+      {fold("What went wrong", "red", Alert02Icon, f.setbacks.length, list(f.setbacks))}
+      {fold("How it works", "violet", Wrench01Icon, f.how.length, list(f.how))}
+      {fold("Cost", "green", Coins01Icon, f.cost.length, list(f.cost))}
+      {fold("What happened", "sand", Clock01Icon, f.steps.length, <div className="texts-steps">{f.steps.map((s, i) => <React.Fragment key={i}>{s.date === f.steps[i - 1]?.date ? null : <div className="texts-step-date">{s.date}</div>}<Take value={s.text} text={text} insert={insert}><span title={s.source}>{s.text}</span></Take></React.Fragment>)}</div>)}
+      {fold("Before and now", "sand", GitCompareIcon, Number(!!f.before) + Number(!!f.after), <div>{f.before ? take(f.before, <><span className="label">Before</span><br /><span>{f.before}</span></>, "before") : null}{f.after ? take(f.after, <><span className="label">Now</span><br /><span>{f.after}</span></>, "after") : null}</div>)}
+      {fold("Only you know", "amber", BubbleChatQuestionIcon, f.unknowns.length, <ul className="texts-questions">{f.unknowns.map((q, i) => <li key={i}><span>{q}</span><Button variant="outline" size="xs" onClick={() => answer(q)}>Answer</Button></li>)}</ul>)}
+      {fold("Keep out of posts", "grey", SquareLock02Icon, f.keepOut.length, <ul className="social-slides">{f.keepOut.map((t, i) => <li key={i}>{t}</li>)}</ul>)}
+      <div className="texts-notes">
+        <label>Add or correct<textarea ref={notesField} rows={4} value={notes} placeholder="Answers to the open questions, details the agent couldn't know, mistakes in the facts." onChange={(e) => setNotes(e.target.value)} /></label>
+        <div className="row"><Button variant="outline" size="sm" disabled={notes.trim() === (research.notes ?? "")} onClick={() => act(async () => { await api(`/api/texts/research/${topic.id}`, "PUT", { notes }); await reload(); setNotes(null); })}>Save notes</Button><span className="muted small">Your notes outrank the facts above.</span></div>
       </div>
-      {err ? <div className="error small">{err}</div> : null}
-      {open && set && own.adapted ? (
-        <>
-          {own.adapted.from !== own.text ? <p className="social-over small">You changed the post after these versions were made.</p> : null}
-          <ChainCard title="Threads" platform="threads" value={set.threads} onChange={(threads) => change({ threads })} noChain="Your text fits in one post." />
-          <ChainCard title="X (Twitter)" platform="x" value={set.x} onChange={(x) => change({ x })} noChain="Your text fits in one post." />
-          <div className="materials-box"><div className="label">Telegram</div><Piece label="Post" platform="telegram" rows={8} value={set.telegram} onChange={(telegram) => change({ telegram })} /></div>
-          <div className="materials-box"><div className="label">Instagram</div><Piece label="Caption" platform="instagram" rows={8} value={set.instagram.caption} onChange={(caption) => change({ instagram: { ...set.instagram, caption } })} /></div>
-          <div className="row"><Button variant="outline" size="sm" disabled={!setDirty} onClick={() => act(() => api(`/api/texts/${own.id}`, "PUT", { set }))}>Save versions</Button></div>
-        </>
-      ) : null}
-    </div>
+      <div className="row texts-notes">{footer}<span className="muted small">Collected: {shortTime(research.writtenAt)}{research.by ? <> · <span>{byName(research.by)}</span></> : null}</span></div>
+    </>
   );
 }
 
@@ -337,8 +450,8 @@ function VoicePanel({ info, reload }: { info: VoiceInfo; reload: () => Promise<v
   const learn = async (all: boolean) => { setErr(""); try { await job.start("/api/texts/voice/learn", { all }); } catch (e) { setErr((e as Error).message); } };
   const { voice, waiting, texts } = info;
   return (
-    <div className="texts-topic-page">
-      <Samples samples={info.samples ?? []} reload={reload} />
+    <div className="texts-voice">
+      <section className="texts-topic-page">
       <h3>How I write</h3>
       <p>Studio sorts the posts you write into styles and keeps them as your voice. It covers all projects.</p>
       <div className="row">
@@ -365,6 +478,8 @@ function VoicePanel({ info, reload }: { info: VoiceInfo; reload: () => Promise<v
           })}
         </>
       )}
+      </section>
+      <section className="texts-topic-page"><Samples samples={info.samples ?? []} reload={reload} /></section>
     </div>
   );
 }
@@ -382,13 +497,16 @@ function Samples({ samples, reload }: { samples: VoiceSample[]; reload: () => Pr
   return (
     <>
       <h3>Posts I like</h3>
-      <form className="materials-box" onSubmit={(e) => { e.preventDefault(); void act(async () => { await api("/api/texts/samples", "POST", { url, text, note }); setUrl(""); setText(""); setNote(""); }); }}>
+      <details className="materials-box" open={!samples.length}>
+      <summary>Add a channel or a post</summary>
+      <form className="texts-topic-page" onSubmit={(e) => { e.preventDefault(); void act(async () => { await api("/api/texts/samples", "POST", { url, text, note }); setUrl(""); setText(""); setNote(""); }); }}>
         <label>Link to a channel or a post<input value={url} placeholder="https://t.me/channel" onChange={(e) => setUrl(e.target.value)} /></label>
         <p className="muted small">Studio reads public Telegram channels, Bluesky, single posts on X and blog pages. Threads, Instagram, Facebook and LinkedIn don't allow it, so paste the text.</p>
         <label>Or the text itself<textarea rows={4} value={text} placeholder="Separate several posts with a line of ---" onChange={(e) => setText(e.target.value)} /></label>
         <label>What I like about it<input value={note} placeholder="Optional: the tone, the detail, how it starts" onChange={(e) => setNote(e.target.value)} /></label>
         <div className="row"><Button type="submit" disabled={busy || (!url.trim() && !text.trim())}>{busy ? "Adding…" : "Add example"}</Button></div>
       </form>
+      </details>
       {err ? <div className="error">{err}</div> : null}
       {samples.length ? (
         <div className="row">
