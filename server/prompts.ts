@@ -428,7 +428,7 @@ const EXAMPLE_LANGUAGE: Record<WorkingLanguage, string> = { en: "English", ru: "
 export function researchPrompt(suggestions: Suggestion[], activity: string, evidenceFile?: string, notes?: string) {
   return `${studio()}
 
-The developer writes posts about their work, like a developer's log: how it worked, how long it took and what it cost matter more than the news that it is done. Collect the facts about this topic, then propose the posts it could become. The posts are written later from your answer alone, so whatever you leave out is lost.
+The developer writes posts about their work, like a developer's log: how it worked, how long it took and what it cost matter more than the news that it is done. Collect the facts about this topic, then propose the posts it could become. The posts are written later from your answer alone, so whatever you leave out is lost. This task's language is ${EXAMPLE_LANGUAGE[getProject().settings.workingLanguage ?? "en"]}: every field of the answer, first lines included.
 
 ${topicBlock(suggestions)}
 

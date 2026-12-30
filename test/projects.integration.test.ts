@@ -97,6 +97,7 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
         const again: string[] = [];
         await w.researchTopic(topic.id, quiet, undefined, agent({ facts, ideas }, again), noTalk);
         assert.match(again[0], /It was free\./, "the notes reach the next run");
+        assert.match(again[0], /every field of the answer, first lines included/, "first lines are in the working language");
         const [research] = await w.listResearch(one.id);
         assert.equal(research.notes, "It was free.", "collecting again keeps the notes");
         const byIdea: string[] = [];
