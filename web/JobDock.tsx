@@ -102,7 +102,10 @@ export function JobDock({ titleFor }: { titleFor: (job: Job) => string | undefin
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(loadDismissed);
   const [open, setOpen] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  /** What the reader chose. Until then, tasks that only report success stay folded, so they don't cover the page. */
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const anyRunning = jobs.some((j) => j.status === "running");
+  useEffect(() => setChoice(null), [anyRunning]);
   const [now, setNow] = useState(Date.now());
   // Kept in the browser too, so a task that a server restart ended is still reported after the page reloads.
   const seenRunning = useRef(new Map<string, Job>(loadRunning().map((j) => [j.id, j])));
@@ -155,6 +158,7 @@ export function JobDock({ titleFor }: { titleFor: (job: Job) => string | undefin
     .filter((j) => j.status === "running" || j.status === "failed" || (j.finishedAt && now - Date.parse(j.finishedAt) < KEEP_DONE_MS))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (!visible.length) return null;
+  const collapsed = choice ?? visible.every((j) => j.status === "done" || j.status === "cancelled");
   const running = visible.filter((j) => j.status === "running").length;
   const dismiss = (ids: string[]) => {
     // A task lost in a restart exists only on this page, so hiding it removes it.
@@ -176,7 +180,7 @@ export function JobDock({ titleFor }: { titleFor: (job: Job) => string | undefin
             Clear
           </button>
         ) : null}
-        <button className="job-dock-btn" title={collapsed ? "Show tasks" : "Minimise"} onClick={() => setCollapsed(!collapsed)}>
+        <button className="job-dock-btn" title={collapsed ? "Show tasks" : "Minimise"} onClick={() => setChoice(!collapsed)}>
           <HugeiconsIcon icon={collapsed ? ArrowUp01Icon : ArrowDown01Icon} className="size-3.5" />
         </button>
       </div>

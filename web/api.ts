@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { interfaceLanguage } from "./interface-language";
 import type { Post, Material, Note, Suggestion } from "../shared/types";
 
 export interface Job {
@@ -50,7 +51,7 @@ export async function api<T = unknown>(url: string, method = "GET", body?: unkno
   return data as T;
 }
 
-export const shortTime = (at: string) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+export const shortTime = (at: string) => new Date(at).toLocaleString(interfaceLanguage(), { dateStyle: "medium", timeStyle: "short" });
 
 /** Polls a job until it finishes, then calls onDone. */
 export function useJob(onDone?: (job: Job) => void) {

@@ -84,7 +84,7 @@ function RequestCard({ r, materials, reload, onUploaded, run, busy }: { r: ShotR
 }
 
 /** Pictures to make: for the video or the social posts of one post, for one of the developer's own posts, or for the whole project when none is given. */
-export function ShotRequests({ postId, textId, use, materials, onPropose, run, busy, onUploaded }: { postId?: string; textId?: string; use?: ShotUse; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
+export function ShotRequests({ postId, textId, use, materials, onPropose, run, busy, onUploaded, picker }: { /** Chooses who suggests, next to the button that starts it. */ picker?: React.ReactNode; postId?: string; textId?: string; use?: ShotUse; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
   const [list, setList] = useState<ShotRequest[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
@@ -101,15 +101,16 @@ export function ShotRequests({ postId, textId, use, materials, onPropose, run, b
   const card = (r: ShotRequest) => <RequestCard key={r.id} r={r} materials={materials} reload={load} onUploaded={onUploaded} run={run} busy={busy} />;
   return (
     <>
-      <p className="muted small">{use === "social" ? "One picture for the posts, or one for each slide of the carousel, vertical 4:5. For a screenshot, copy the request as a task for your coding agent: it hands the picture in here. Codex draws an illustration right here." : "Pictures and videos still to make. For a capture of the project, copy the request as a task for your coding agent: it makes the shot and hands it in here as a material. Codex draws an illustration right here."}</p>
+      <p className="muted small">{textId ? "The agent reads your text and suggests what to show with it. Your coding agent then makes a screenshot, and Codex draws an illustration right here." : use === "social" ? "One picture for the posts, or one for each slide of the carousel, vertical 4:5. For a screenshot, copy the request as a task for your coding agent: it hands the picture in here. Codex draws an illustration right here." : "Pictures and videos still to make. For a capture of the project, copy the request as a task for your coding agent: it makes the shot and hands it in here as a material. Codex draws an illustration right here."}</p>
       <div className="row">
-        {onPropose ? <Button variant="outline" disabled={busy} onClick={onPropose}>{use === "social" ? "Suggest pictures" : "Suggest shots"}</Button> : null}
-        <Button variant="outline" onClick={() => setAdding(!adding)}>New request</Button>
+        {onPropose ? <Button variant={textId ? "default" : "outline"} disabled={busy} onClick={onPropose}>{use === "social" ? "Suggest pictures" : "Suggest shots"}</Button> : null}
+        {picker}
+        <Button variant={textId ? "ghost" : "outline"} onClick={() => setAdding(!adding)}>New request</Button>
       </div>
       {err ? <div className="error">{err}</div> : null}
       {adding ? <RequestForm postId={postId} textId={textId} use={use} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} /> : null}
       {open.map(card)}
-      {list && !open.length && !adding ? <p className="muted small">No open requests.</p> : null}
+      {list && !open.length && !adding && !textId ? <p className="muted small">No open requests.</p> : null}
       {closed.length ? <details><summary>Done and dismissed ({closed.length})</summary>{closed.map(card)}</details> : null}
     </>
   );

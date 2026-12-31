@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ListInput } from "@/components/list-input";
-import { api, projectHref, fmtDate, useJob, type AppState } from "./api";
+import { api, projectHref, fmtDate, shortTime, useJob, type AppState } from "./api";
 import { usePersistent } from "./persistent";
 import { MaterialAttach } from "./Materials";
 import { sessionPeriod } from "./SessionImages";
@@ -11,6 +11,7 @@ import { JOB_FINISHED } from "./JobDock";
 import { CommitList } from "./CommitLinks";
 import { StoryFlow, storyRequestAround } from "./StoryDraft";
 import { TopicLinks, TopicMarks, useTopicFilter, VIDEO_LABEL, writePostAbout } from "./TopicSets";
+import { interfaceLanguage } from "./interface-language";
 import { AgentPicker, ModelPrices } from "./AgentPicker";
 import { SegTabs } from "@/components/seg-tabs";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,6 +22,7 @@ const KINDS: Suggestion["kind"][] = ["feature", "map", "art", "fix", "tech", "st
 const STATUSES: SuggestionStatus[] = ["proposed", "approved", "used", "dismissed", "merged"];
 
 
+const monthName = (y: number, m: number) => { const name = new Date(y, m).toLocaleDateString(interfaceLanguage(), { month: "long", year: "numeric" }).replace(/\s*г\.$/, ""); return name[0].toUpperCase() + name.slice(1); };
 function monthGrid(year: number, month: number): Date[] {
   const first = new Date(year, month, 1);
   const start = new Date(first);
@@ -145,12 +147,20 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
     <div className={`calendar-page ${view === "list" ? "without-side" : ""}`}>
       <section className="cal">
         <div className="toolbar">
+          {view === "calendar" ? (
+            <div className="cal-month">
+              <Button variant="ghost" size="icon" aria-label="Previous month" onClick={() => setCursor((c) => (c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 }))}>‹</Button>
+              <h2>{monthName(cursor.y, cursor.m)}</h2>
+              <Button variant="ghost" size="icon" aria-label="Next month" onClick={() => setCursor((c) => (c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 }))}>›</Button>
+            </div>
+          ) : <h2>Triage list</h2>}
           <SegTabs value={view} onChange={setView} items={[{ value: "calendar", label: "Calendar" }, { value: "list", label: "Triage list" }]} />
+          <span className="texts-end"><StoryFlow state={state} reload={reload} selectedDay={day} around={day ?? fmtDate(now)} request={storyRequest} setRequest={setStoryRequest} onAccepted={showAccepted} /></span>
+        </div>
+        <div className="toolbar">
+          {filter.control}
           {view === "calendar" ? (
             <>
-              <Button variant="outline" onClick={() => setCursor((c) => (c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 }))}>‹</Button>
-              <h2>{new Date(cursor.y, cursor.m).toLocaleString(undefined, { month: "long", year: "numeric" })}</h2>
-              <Button variant="outline" onClick={() => setCursor((c) => (c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 }))}>›</Button>
               <SegTabs value={by} onChange={setBy} items={[{ value: "work", label: "Work date" }, { value: "publish", label: "Publish plan" }]} />
               <label className="check">
                 <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Show used/dismissed
@@ -159,8 +169,6 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
               {terms.length ? <span className="muted small">{matchesThisMonth} {matchesThisMonth === 1 ? "day" : "days"} this month, {matchingDays.size} in all</span> : null}
             </>
           ) : null}
-          {filter.control}
-          <StoryFlow state={state} reload={reload} selectedDay={day} around={day ?? fmtDate(now)} request={storyRequest} setRequest={setStoryRequest} onAccepted={showAccepted} />
         </div>
 
         {err ? <div className="error">{err}</div> : null}
@@ -202,9 +210,10 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
         ) : (
           <TriageList state={state} shows={filter.shows} selected={selected} toggle={toggle} setSelected={setSelected} onPatch={patch} reload={reload} onRetell={retell} />
         )}
-        {view === "calendar" ? <Legend /> : null}
+        {view === "calendar" ? <details className="legend-fold"><summary>What the colours and signs mean</summary><Legend /></details> : null}
 
         <ProgressPanel state={state} reload={reload} act={act} />
+        <JumpButtons rows={view} />
         <NotesPanel state={state} day={day} act={act} />
       </section>
 
@@ -245,7 +254,7 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
                 onWriteUp={(parts) => { draftFromDayForm.current = true; setStoryRequest(storyRequestAround(day, parts)); }}
               />
             ) : null}
-            <p className="muted small">Select Start working to make a post from a suggestion. Tick several (or Ctrl+click a chip) to tell them in one post or one video, merge them or change them together.</p>
+            <p className="muted small">Tick several to tell them in one post or one video, or to change them together.</p>
             {sideList.map((s) => (
               <SuggestionCard key={s.id} s={s} topics={state.suggestions} materials={state.materials} selected={selected.includes(s.id)} onToggle={() => toggle(s.id)} onPatch={(b) => patch(s.id, b)} reload={reload} focused={s.id === focusId} canPopOut onRetell={() => retell(s)} />
             ))}
@@ -253,6 +262,33 @@ export function Calendar({ state, reload }: { state: AppState; reload: () => voi
           </>
         ) : null}
       </aside> : null}
+    </div>
+  );
+}
+
+/** A long list stands between the top of the page and the tools that find topics, so these lead to either end. */
+function JumpButtons({ rows }: { /** Changes with the length of the page. */ rows: unknown }) {
+  const [can, setCan] = useState({ up: false, down: false });
+  useEffect(() => {
+    const look = () => {
+      const tools = document.querySelector(".discover")?.getBoundingClientRect();
+      const next = { up: scrollY > 400, down: !!tools && tools.top > innerHeight - 80 };
+      setCan((now) => (now.up === next.up && now.down === next.down ? now : next));
+    };
+    look();
+    addEventListener("scroll", look, { passive: true });
+    addEventListener("resize", look);
+    // The page grows and shrinks with its filters and opened topics.
+    const size = new ResizeObserver(look);
+    size.observe(document.body);
+    return () => { removeEventListener("scroll", look); removeEventListener("resize", look); size.disconnect(); };
+  }, [rows]);
+  const behavior: ScrollBehavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  if (!can.up && !can.down) return null;
+  return (
+    <div className="jump-buttons">
+      {can.up ? <Button variant="outline" title="Back to the top" onClick={() => scrollTo({ top: 0, behavior })}>↑ <span>To the top</span></Button> : null}
+      {can.down ? <Button variant="outline" title="To the tools that find topics" onClick={() => document.querySelector(".discover")?.scrollIntoView({ block: "start", behavior })}>↓ <span>Find topics</span></Button> : null}
     </div>
   );
 }
@@ -480,7 +516,7 @@ function ProgressPanel({ state, reload, act }: { state: AppState; reload: () => 
   }, []);
   const busy = job.running || refresh.running;
   const takenAt = Object.values(state.snapshot ?? {}).map((s) => s.takenAt).sort().at(-1);
-  const lastCheck = takenAt ? new Date(takenAt).toLocaleString() : "never";
+  const lastCheck = takenAt ? shortTime(takenAt) : "never";
   return (
     <div className="discover">
       <div className="row">
@@ -684,11 +720,11 @@ export function SuggestionCard(props: {
             {s.possibleRepeatOf ? <span className="tag" title={`Shares commits with "${s.possibleRepeatOf}"`}>May repeat</span> : null}
           </div>
         </div>
-        {!inPost && !open ? <WorkOnPost s={s} size="xs" variant="outline" reload={reload} /> : null}
         {canPopOut && open ? <PopOutButton onClick={() => setPoppedOut(true)} /> : null}
       </div>
       {s.hook && !startOpen ? <p className="hook">“{s.hook}”</p> : null}
       {!s.hook && !open && s.summary ? <p className="card-about">{s.summary}</p> : null}
+      {!inPost && !open ? <div className="row card-actions">{s.status === "merged" ? null : <Button size="sm" variant="ghost" className="soft" onClick={() => { location.hash = projectHref(`/texts/${s.id}`); }}>Write a post</Button>}<WorkOnPost s={s} size="sm" variant="outline" reload={reload} /></div> : null}
       {open && !poppedOut ? editor : null}
       {open && poppedOut ? <PopOutDialog title="Edit suggestion" description={`${s.kind} · ${s.workDate}`} onClose={() => setPoppedOut(false)}>{editor}</PopOutDialog> : null}
     </div>

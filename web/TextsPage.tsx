@@ -11,9 +11,9 @@ import { AgentPicker, byName, ModelPrices } from "./AgentPicker";
 import { TEXT_TASKS, type TextTask } from "../shared/agents";
 import { TextMedia, topicMaterials } from "./TextMedia";
 import { MaterialThumb } from "./Materials";
+import { PLATFORMS, PlatformTab, PostVersions } from "./PostVersions";
 import { WorkOnPost } from "./Calendar";
 import { JoinBar, TopicLinks, TopicMarks, useTopicFilter } from "./TopicSets";
-import { ChainCard, Piece } from "./SocialStep";
 import type { Suggestion } from "../shared/types";
 import { sortTopics, type TopicOrder, awaitsLearning, languageOf, platformsToFit, translationTarget, type ExampleSet, type ExampleShape, type OwnText, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
 import { SOCIAL_LIMIT, socialLength, type SocialPlatform, type SocialSet } from "../shared/social";
@@ -45,9 +45,9 @@ export function TextsPage({ state, path, reload }: { state: AppState; path: stri
   const topic = state.suggestions.find((s) => s.id === id);
   return (
     <div className="panel pad texts-page">
-      <div className="row">
+      {topic ? null : <div className="row">
         <SegTabs value={onVoice ? "voice" : onAgents ? "agents" : "topics"} onChange={(v) => { location.hash = projectHref(v === "topics" ? "/texts" : `/texts/${v}`); }} items={[{ value: "topics", label: "Topics" }, { value: "voice", label: "My voice" }, { value: "agents", label: "Who does what" }]} />
-      </div>
+      </div>}
       {err ? <div className="error">{err}</div> : null}
       {!texts || !voice ? (err ? null : <p className="muted">Loading…</p>) : onAgents ? <AgentsPanel /> : onVoice ? <VoicePanel info={voice} reload={load} /> : (
         topic
@@ -94,7 +94,8 @@ const Badge = ({ tone, icon, children }: { tone: Tone; icon: IconData; children:
 const draftKey = (topicId: string) => `textDraft.${topicId}`;
 const hasDraft = (topicId: string) => { try { return !!JSON.parse(localStorage.getItem(`devlog.${draftKey(topicId)}`) ?? '""').trim(); } catch { return false; } };
 
-const PAGE = 20;
+/** Topics on one page of the list; 0 shows all. */
+const PAGE_SIZES = [20, 50, 100, 0];
 
 function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Texts; reload: () => Promise<void> }) {
   const [filter, setFilter] = usePersistent<Filter>("textsFilter", "open");
@@ -113,20 +114,24 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
     return { written: count(texts.own.filter((t) => !t.translation), () => 1), examples: count(texts.examples, (s) => s.examples.length), ideas: count(texts.research ?? [], (r) => r.ideas.length) };
   }, [texts]);
   const [order, setOrder] = usePersistent<TopicOrder>("textsOrder", "newest");
+  const [chosenSize, setSize] = usePersistent("textsPageSize", 50);
   const [page, setPage] = useState(0);
   const top = useRef<HTMLDivElement>(null);
+  const [adding, setAdding] = useState(false);
   const match = (s: Suggestion) => show.shows(s) && (!q || `${s.title} ${s.hook} ${s.summary}`.toLowerCase().includes(q.toLowerCase()));
   const hidden = topics.filter((s) => match(s) && !work.written.has(s.id) && (s.status === "dismissed" || s.status === "merged")).length;
   const found = sortTopics(topics
     .filter(match)
     .filter((s) => (work.written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged")), order);
-  useEffect(() => setPage(0), [filter, show.show, q, order]);
-  const pages = Math.max(1, Math.ceil(found.length / PAGE));
+  const size = chosenSize || Math.max(1, found.length);
+  useEffect(() => setPage(0), [filter, show.show, q, order, chosenSize]);
+  const pages = Math.max(1, Math.ceil(found.length / size));
   const at = Math.min(page, pages - 1);
-  const shown = found.slice(at * PAGE, (at + 1) * PAGE);
+  const shown = found.slice(at * size, (at + 1) * size);
   const turn = (to: number) => { setPage(to); top.current?.scrollIntoView({ block: "start" }); };
   /** Only a list in the order of the work can be split into months. */
   const byDate = order === "newest" || order === "oldest";
+  const groups = shown.reduce<Suggestion[][]>((all, s) => { const last = all.at(-1); if (last && (!byDate || last[0].workDate.slice(0, 7) === s.workDate.slice(0, 7))) last.push(s); else all.push([s]); return all; }, []);
   const month = (date: string) => { const name = day(date, { month: "long", year: "numeric" }).replace(/\s*г\.$/, ""); return name[0].toUpperCase() + name.slice(1); };
   const add = async () => {
     setErr("");
@@ -144,15 +149,24 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
         <SegTabs value={filter} onChange={setFilter} items={[{ value: "open", label: "To write" }, { value: "written", label: "Written" }, { value: "all", label: "All" }]} />
         {show.control}
         <input type="search" placeholder="Search" aria-label="Search topics" value={q} onChange={(e) => setQ(e.target.value)} />
-        <form onSubmit={(e) => { e.preventDefault(); if (title.trim()) void add(); }}>
-          <input placeholder="A topic of your own" aria-label="A topic of your own" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <Button variant="outline" type="submit" disabled={!title.trim()}>Add</Button>
-        </form>
+        {adding ? null : <Button onClick={() => setAdding(true)}>+ <span>A topic of your own</span></Button>}
       </div>
+      {adding ? (
+        <form className="texts-add" onSubmit={(e) => { e.preventDefault(); if (title.trim()) void add(); }}>
+          <input autoFocus placeholder="What do you want to write about?" aria-label="A topic of your own" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setAdding(false); }} />
+          <Button type="submit" disabled={!title.trim()}>Add</Button>
+          <Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+        </form>
+      ) : null}
       <div className="row">
-        <span className="muted small">{found.length ? `Topics ${at * PAGE + 1}–${at * PAGE + shown.length} of ${found.length}` : "Topics: 0"}</span>
+        <span className="muted small">{found.length ? `Topics ${at * size + 1}–${at * size + shown.length} of ${found.length}` : "Topics: 0"}</span>
         {hidden ? <span className="muted small" title="Dismissed and merged topics are in the Calendar, under Triage list">{`Hidden, dismissed or merged: ${hidden}`}</span> : null}
-        <label className="inline-field texts-end">Order
+        <label className="inline-field texts-end">On a page
+          <select value={chosenSize} onChange={(e) => setSize(Number(e.target.value))}>
+            {PAGE_SIZES.map((n) => <option key={n} value={n}>{n || "All"}</option>)}
+          </select>
+        </label>
+        <label className="inline-field">Order
           <select value={order} onChange={(e) => setOrder(e.target.value as TopicOrder)}>
             <option value="newest">Newest work first</option>
             <option value="oldest">Oldest work first</option>
@@ -162,11 +176,12 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
         </label>
       </div>
       {err ? <div className="error small">{err}</div> : null}
-      <div>
-        {shown.map((s, i) => { const sameDay = byDate && s.workDate === shown[i - 1]?.workDate; return (
-          <React.Fragment key={s.id}>
-          {byDate && s.workDate.slice(0, 7) !== shown[i - 1]?.workDate.slice(0, 7) ? <h3 className="texts-month">{month(s.workDate)}</h3> : null}
-          <div className={`texts-row-line ${sameDay ? "" : "first"} ${s.parts ? "set" : ""}`}>
+      {groups.map((group) => (
+        <section key={group[0].id} className="texts-month">
+          {byDate ? <h3>{month(group[0].workDate)}</h3> : null}
+          <div>
+            {group.map((s, i) => { const sameDay = byDate && s.workDate === group[i - 1]?.workDate; return (
+          <div key={s.id} className={`texts-row-line ${sameDay ? "" : "first"} ${s.parts ? "set" : ""}`}>
           <label className="texts-row-pick"><input type="checkbox" aria-label={s.title} checked={selected.includes(s.id)} onChange={(e) => setSelected((x) => (e.target.checked ? [...x, s.id] : x.filter((id) => id !== s.id)))} /></label>
           <a className="texts-row" href={projectHref(`/texts/${s.id}`)}>
             <span className="texts-row-date" title={s.workDate}>{sameDay ? null : <><b>{day(s.workDate, { day: "numeric" })}</b>{day(s.workDate, { month: "short" }).replace(".", "")}{byDate ? null : <span>{s.workDate.slice(0, 4)}</span>}</>}</span>
@@ -184,9 +199,10 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
             </span>
           </a>
           </div>
-          </React.Fragment>
-        ); })}
-      </div>
+            ); })}
+          </div>
+        </section>
+      ))}
       {pages > 1 ? (
         <nav className="texts-pages" aria-label="Pages">
           <Button variant="outline" size="sm" disabled={!at} onClick={() => turn(at - 1)}>Back</Button>
@@ -200,8 +216,6 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
   );
 }
 
-const PLATFORM_NAME: Record<SocialPlatform, string> = { x: "X", threads: "Threads", instagram: "Instagram", telegram: "Telegram" };
-const PLATFORM_ICON: Record<SocialPlatform, IconData> = { x: NewTwitterIcon, threads: ThreadsIcon, instagram: InstagramIcon, telegram: TelegramIcon };
 type Material = "ideas" | "facts" | "examples" | "media";
 
 /** Where one topic's posts are written: the text on one side, everything known about the topic on the other. */
@@ -220,6 +234,9 @@ function TopicDesk({ topic, topics, media, reloadTopics, texts, voice, hasVoice,
   const [draftMedia, setDraftMedia] = usePersistent<string[]>(`textMedia.${topic.id}`, []);
   const [active, setActive] = useState(() => (draft.trim() || !own.length ? "new" : own[0].id));
   const [material, setMaterial] = useState<Material>("ideas");
+  /** Your own text, or how it goes out on one platform. */
+  const [view, setView] = useState<"own" | SocialPlatform>("own");
+  const [whole, setWhole] = useState(false);
   const [err, setErr] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const placed = useRef(false);
@@ -229,10 +246,15 @@ function TopicDesk({ topic, topics, media, reloadTopics, texts, voice, hasVoice,
   const text = post ? edits[post.id] ?? post.text : draft;
   const forget = (id: string) => setEdits(({ [id]: _, ...rest }) => rest);
   const setText = (value: string) => { if (!post) setDraft(value); else if (value === post.text) forget(post.id); else setEdits((e) => ({ ...e, [post.id]: value })); };
-  const show = (id: string) => { placed.current = false; setActive(id); };
+  const show = (id: string) => { placed.current = false; setView("own"); setActive(id); };
 
   /** Puts a fact on its own line after the line with the cursor, or at the end. */
   const insert = (piece: string) => {
+    // A platform's view has no field to type into, so the text comes back first.
+    if (view !== "own") { setView("own"); placed.current = false; setTimeout(() => insertNow(piece)); return; }
+    insertNow(piece);
+  };
+  const insertNow = (piece: string) => {
     const el = field.current;
     if (!el) return;
     const lineEnd = placed.current ? el.value.indexOf("\n", el.selectionEnd) : -1;
@@ -275,94 +297,58 @@ function TopicDesk({ topic, topics, media, reloadTopics, texts, voice, hasVoice,
   const written = useMemo(() => { const n = new Map<string, number>(); for (const t of texts.own) if (!t.translation) n.set(t.suggestionId, (n.get(t.suggestionId) ?? 0) + 1); return n; }, [texts]);
   const about = [topic.summary, topic.whyItMatters].filter(Boolean);
   const dirty = !!post && text !== post.text;
+  const pictures = chosen.flatMap((id) => media.filter((m) => m.id === id));
+  const style = voice?.styles.find((s) => s.id === post?.styleId)?.name;
 
   return (
     <div className="texts-desk-page">
       <div className="texts-desk-head">
-        <a className="texts-back" href={projectHref("/texts")}>← <span>All topics</span></a>
+        <div className="row"><a className="texts-back" href={projectHref("/texts")}>← <span>All topics</span></a><TopicMarks s={topic} /><span className="texts-end"><WorkOnPost s={topic} variant="outline" label="Make a video" reload={() => void reloadTopics()} /></span></div>
         <h2>{topic.title}</h2>
-        <div className="row"><TopicMarks s={topic} /><WorkOnPost s={topic} variant="outline" label="Make a video" reload={() => void reloadTopics()} /></div>
+        {about.length ? <div className={`texts-about ${whole ? "whole" : ""}`}><div>{about.map((p, i) => <p key={i}>{p}</p>)}</div><Button variant="link" size="xs" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Show less" : "Show all"}</Button></div> : null}
         <TopicLinks s={topic} topics={topics} written={written} />
-        {about.length ? <details open={!research}><summary>What the topic is about</summary>{about.map((p, i) => <p key={i}>{p}</p>)}</details> : null}
       </div>
       <div className="texts-desk">
         <section className="texts-write" aria-label="My post">
-          {own.length ? <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t) => ({ value: t.id, label: <><span>{nameOf(t)}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} /> : null}
-          <textarea ref={field} className="texts-field" aria-label={post ? "My post" : "Write your post"} value={text} placeholder="In your own words. One topic can have several posts." onSelect={() => { placed.current = true; }} onChange={(e) => setText(e.target.value)} />
-          {chosen.length ? <div className="mgrid text-media-strip">{chosen.flatMap((id) => media.filter((m) => m.id === id)).map((m) => <MaterialThumb key={m.id} m={m} onClick={() => setMaterial("media")} />)}</div> : null}
-          <Fits text={text} />
-          <div className="row">
-            <Button disabled={!text.trim() || (!!post && !dirty)} onClick={save}>{post ? "Save changes" : "Save post"}</Button>
-            {post ? null : <span className="muted small">An unsaved text stays in this browser.</span>}
-            {post && dirty ? <Button variant="ghost" onClick={() => forget(post.id)}>Undo changes</Button> : null}
-            {post ? <Button variant="ghost" className="texts-end" onClick={() => { if (confirm("Delete this post? This can't be undone.")) void act(async () => { await api(`/api/texts/${post.id}`, "DELETE"); forget(post.id); show("new"); await reload(); }); }}>Delete post</Button> : null}
-          </div>
-          {post && !post.translation ? (
+          {own.length ? (
             <div className="row">
-              <Button variant="outline" size="sm" disabled={translating.running || dirty} title={dirty ? "Save your changes first." : undefined} onClick={translate}>{translating.running ? "Translating…" : translationTarget(post.text) === "en" ? "Translate into English" : "Translate into Russian"}</Button>
-              <AgentPicker task="translate" />
-              {translation ? <Button variant="link" size="sm" onClick={() => show(translation.id)}>See the translation</Button> : null}
+              <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t) => ({ value: t.id, label: <><span>{nameOf(t)}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} />
+              {post && !post.translation ? (
+                <span className="texts-end texts-translate">
+                  {translation ? null : <AgentPicker task="translate" />}
+                  <Button variant="ghost" size="sm" disabled={translating.running || dirty} title={dirty ? "Save your changes first." : undefined} onClick={translate}>{translating.running ? "Translating…" : translation ? "Translate again" : translationTarget(post.text) === "en" ? "Translate into English" : "Translate into Russian"}</Button>
+                </span>
+              ) : null}
             </div>
           ) : null}
-          {source && source.text !== post?.translation?.from ? <p className="social-over small">You changed the post after this translation was made.</p> : null}
           {err ? <div className="error">{err}</div> : null}
-          {post ? <Versions key={post.id} own={post} dirty={dirty} style={voice?.styles.find((s) => s.id === post.styleId)?.name} reload={reload} /> : null}
+          <div className="texts-sheet">
+            <div className="texts-sheet-tabs">
+              <SegTabs variant="line" value={view} onChange={setView} items={[{ value: "own" as const, label: "My text" }, ...PLATFORMS.map((p) => ({ value: p, label: <PlatformTab platform={p} text={text} ready={!!post?.adapted && post.adapted.from === text} /> }))]} />
+            </div>
+            {view === "own" ? (
+              <>
+                <textarea ref={field} className="texts-field" aria-label={post ? "My post" : "Write your post"} value={text} placeholder="In your own words. One topic can have several posts." onSelect={() => { placed.current = true; }} onChange={(e) => setText(e.target.value)} />
+                <div className="text-media-strip">
+                  {pictures.map((m) => <MaterialThumb key={m.id} m={m} onClick={() => setMaterial("media")} />)}
+                  <button type="button" onClick={() => setMaterial("media")}><b aria-hidden="true">+</b><span>Picture or video</span></button>
+                </div>
+                {source && source.text !== post?.translation?.from ? <p className="feed-stale">You changed the post after this translation was made.</p> : null}
+                <div className="row post-foot">
+                  {!post || dirty ? <Button disabled={!text.trim()} onClick={save}>{post ? "Save changes" : "Save post"}</Button> : <span className="texts-saved"><Icon icon={Tick02Icon} /><span>Saved</span></span>}
+                  {post && dirty ? <Button variant="ghost" onClick={() => forget(post.id)}>Undo changes</Button> : null}
+                  {post ? <span className="muted small">{post.translation ? "A translation. The voice doesn't learn from it." : style ? <><span>Style in your voice:</span> <b>{style}</b></> : awaitsLearning(post) ? "Not in the voice yet" : null}</span> : text.trim() ? <span className="muted small">An unsaved text stays in this browser.</span> : null}
+                  <span className="texts-end texts-count">{[...text.trim()].length || ""}</span>
+                  {post ? <Button variant="ghost" size="sm" className="texts-delete" onClick={() => { if (confirm("Delete this post? This can't be undone.")) void act(async () => { await api(`/api/texts/${post.id}`, "DELETE"); forget(post.id); show("new"); await reload(); }); }}>Delete</Button> : null}
+                </div>
+              </>
+            ) : null}
+            <PostVersions key={post?.id ?? "new"} own={post} text={text} dirty={dirty} platform={view === "own" ? null : view} pictures={pictures} reload={reload} />
+          </div>
         </section>
         <MaterialPanel topic={topic} research={research} sets={sets} hasVoice={hasVoice} tab={material} setTab={setMaterial} text={text} insert={insert} start={start} reload={reload} mediaCount={new Set([...chosen, ...topicMaterials(topic, topics)]).size}
           media={<TextMedia key={withMedia?.id ?? "new"} topic={topic} topics={topics} materials={media} chosen={chosen} setChosen={setChosen} textId={withMedia?.id} reloadState={reloadMedia} />} />
       </div>
-    </div>
-  );
-}
-
-/** How the text stands against every platform's limit while it is being written. */
-function Fits({ text }: { text: string }) {
-  const trimmed = text.trim();
-  return (
-    <div className="texts-fits">
-      {(Object.keys(PLATFORM_NAME) as SocialPlatform[]).map((p) => {
-        const length = socialLength(p, trimmed), over = length > SOCIAL_LIMIT[p];
-        return <span key={p} className={over ? "over" : undefined} title={over ? "Too long for one post" : "Fits in one post"}><span className="texts-fit-name"><Icon icon={PLATFORM_ICON[p]} size={14} />{PLATFORM_NAME[p]}</span><span className="texts-fit-bar"><span style={{ transform: `scaleX(${Math.min(1, length / SOCIAL_LIMIT[p])})` }} /></span><span><b>{length}</b> / {SOCIAL_LIMIT[p]}</span></span>;
-      })}
-    </div>
-  );
-}
-
-/** A saved post's versions for the platforms, one at a time. */
-function Versions({ own, dirty, style, reload }: { own: OwnText; dirty: boolean; style?: string; reload: () => Promise<void> }) {
-  const [set, setSet] = useState<SocialSet | undefined>(own.adapted?.set);
-  const [platform, setPlatform] = usePersistent<SocialPlatform>("versionPlatform", "threads");
-  const [err, setErr] = useState("");
-  const saved = JSON.stringify(own.adapted?.set);
-  useEffect(() => setSet(own.adapted?.set), [saved, own.adapted?.writtenAt]);
-  const job = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
-  const act = async (work: () => Promise<unknown>) => { setErr(""); try { await work(); await reload(); } catch (e) { setErr((e as Error).message); } };
-  const fit = () => {
-    if (own.adapted && !confirm("Make the versions again? They replace the current ones, with your edits.")) return;
-    void act(() => job.start(`/api/texts/${own.id}/adapt`));
-  };
-  const change = (patch: Partial<SocialSet>) => set && setSet({ ...set, ...patch });
-  const needsAgent = platformsToFit(own.text).length > 0;
-  return (
-    <div className="texts-versions">
-      <div className="row">
-        <h3>For the platforms</h3>
-        {needsAgent ? <AgentPicker task="adapt" /> : null}
-        <Button variant="outline" size="sm" className="texts-end" disabled={job.running || dirty} title="Your text goes out word for word where it fits. The agent only shortens or splits it for platforms with a smaller limit." onClick={fit}>{job.running ? "Fitting…" : own.adapted ? "Fit to platforms again" : "Fit to platforms"}</Button>
-      </div>
-      {err ? <div className="error small">{err}</div> : null}
-      {dirty ? <p className="muted small">Save your changes first.</p> : own.adapted && own.adapted.from !== own.text ? <p className="social-over small">You changed the post after these versions were made.</p> : null}
-      {set ? (
-        <>
-          <SegTabs value={platform} onChange={setPlatform} items={(["threads", "x", "telegram", "instagram"] as const).map((p) => ({ value: p, label: <><Icon icon={PLATFORM_ICON[p]} size={14} />{PLATFORM_NAME[p]}</> }))} />
-          {platform === "threads" ? <ChainCard title="Threads" platform="threads" value={set.threads} onChange={(threads) => change({ threads })} noChain="Your text fits in one post." /> : null}
-          {platform === "x" ? <ChainCard title="X (Twitter)" platform="x" value={set.x} onChange={(x) => change({ x })} noChain="Your text fits in one post." /> : null}
-          {platform === "telegram" ? <Piece label="Post" platform="telegram" rows={8} value={set.telegram} onChange={(telegram) => change({ telegram })} /> : null}
-          {platform === "instagram" ? <Piece label="Caption" platform="instagram" rows={8} value={set.instagram.caption} onChange={(caption) => change({ instagram: { ...set.instagram, caption } })} /> : null}
-          {JSON.stringify(set) !== saved ? <div><Button variant="outline" size="sm" onClick={() => act(() => api(`/api/texts/${own.id}`, "PUT", { set }))}>Save versions</Button></div> : null}
-        </>
-      ) : <p className="muted small">Nothing yet. Where your text fits, it goes out word for word.</p>}
-      <p className="muted small">{style ? <><span>Style in your voice:</span> <b>{style}</b></> : null}{own.translation ? <span>A translation. The voice doesn't learn from it.</span> : awaitsLearning(own) ? <span>Not in the voice yet</span> : null}</p>
     </div>
   );
 }
@@ -394,13 +380,34 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
   const suggest = () => act(() => thinking.start("/api/texts/ideas", { suggestionId: topic.id, focus }));
   const focusField = <label>What to write about<textarea className="texts-focus" rows={2} value={focus} placeholder="Optional. For example: one post for each service, with what it is, what it offers, its price and what went wrong" onChange={(e) => setFocus(e.target.value)} /></label>;
   const total = sets.reduce((n, s) => n + s.examples.length, 0);
-  const tabLabel = (name: string, count: number) => <><span>{name}</span>{count ? <span className="texts-count">{count}</span> : null}</>;
-  const invite = (
-    <div className="texts-invite">
-      <p>The agent reads the commits, the code and your conversations with agents about this work. It returns facts with figures and several posts you could write.</p>
+  const exampleForm = (
+    <div className="texts-example-tools">
+      {research ? null : <p className="feed-stale">Collect the facts first, or the examples stay thin.</p>}
       {focusField}
+      <div className="row">
+        <label className="inline-field">As
+          <select value={shape} onChange={(e) => setShape(e.target.value as ExampleShape)}>
+            <option value="variants">separate posts</option>
+            <option value="series">a series</option>
+          </select>
+        </label>
+        {hasVoice ? <label className="inline-field"><input type="checkbox" checked={inVoice} onChange={(e) => setInVoice(e.target.checked)} />In my voice</label> : null}
+      </div>
+      <div className="row">
+        <Button disabled={writing.running} onClick={() => write()}>{writing.running ? "Writing examples…" : "Write examples"}</Button>
+        <AgentPicker task="examples" />
+      </div>
+    </div>
+  );
+  const tabLabel = (name: string, count: number) => <><span>{name}</span>{count ? <span className="texts-count">{count}</span> : null}</>;
+  /** An empty tab says what will stand in it. One run fills both. */
+  const invite = (of: "ideas" | "facts") => (
+    <div className="texts-invite">
+      <h3>{of === "ideas" ? "No ideas yet" : "No facts yet"}</h3>
+      <p>{of === "ideas" ? "Here you will find several posts you could write: an angle, a first line and what to put in." : "Here you will find figures, costs, what went wrong, how it works and the order of events. One click puts a fact into your post."}</p>
+      {of === "ideas" ? focusField : null}
       <div className="row"><Button disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect facts and post ideas"}</Button><AgentPicker task="research" /></div>
-      <p className="muted small">One longer run.</p>
+      <p className="muted small">The agent reads the commits, the code and your conversations with agents. One longer run fills both Ideas and Facts.</p>
     </div>
   );
   return (
@@ -431,28 +438,12 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
               </div>
             </details>
           );
-        }) : invite : null}
-        {tab === "facts" ? research ? <Facts topic={topic} research={research} text={text} insert={insert} reload={reload} act={act} footer={<><Button variant="outline" size="sm" disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect again"}</Button><AgentPicker task="research" /></>} /> : invite : null}
+        }) : invite("ideas") : null}
+        {tab === "facts" ? research ? <Facts topic={topic} research={research} text={text} insert={insert} reload={reload} act={act} footer={<><Button variant="outline" size="sm" disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect again"}</Button><AgentPicker task="research" /></>} /> : invite("facts") : null}
         {tab === "media" ? <div className="text-media">{media}</div> : null}
         {tab === "examples" ? (
           <>
-            <div className="texts-example-tools">
-              {focusField}
-              <div className="row">
-                <Button variant={total ? "outline" : "default"} size="sm" disabled={writing.running} onClick={() => write()}>{writing.running ? "Writing examples…" : total ? "Write more examples" : "Write examples"}</Button>
-                <AgentPicker task="examples" />
-              </div>
-              <div className="row">
-                <label className="inline-field">As
-                  <select value={shape} onChange={(e) => setShape(e.target.value as ExampleShape)}>
-                    <option value="variants">separate posts</option>
-                    <option value="series">a series</option>
-                  </select>
-                </label>
-                {hasVoice ? <label className="inline-field"><input type="checkbox" checked={inVoice} onChange={(e) => setInVoice(e.target.checked)} />In my voice</label> : null}
-              </div>
-              {research ? null : <p className="muted small">Collect the facts first, or the examples stay thin.</p>}
-            </div>
+            {total ? <details className="texts-more"><summary>{writing.running ? "Writing examples…" : "Write more examples"}</summary>{exampleForm}</details> : <div className="texts-invite"><p>The agent writes several posts about this topic. Take one as a start, or only a turn of phrase.</p>{exampleForm}</div>}
             {sets.map((set, k) => (
               <div key={set.id} className="texts-set">
                 <div className="row">
@@ -461,10 +452,10 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
                 </div>
                 {set.focus ? <p className="muted small">{set.focus}</p> : null}
                 {set.examples.map((e, i) => (
-                  <details key={i} className="texts-fold" name="texts-example" open={k === 0 && i === 0}>
-                    <summary><span className="texts-mark tone-blue">{i + 1}</span><span className="texts-fold-title">{e.angle}</span><span className="texts-count">{[...e.text].length}</span></summary>
+                  <details key={i} className="texts-fold texts-example-card" name="texts-example" open={k === 0 && i === 0}>
+                    <summary><span className="texts-mark tone-blue">{i + 1}</span><span className="texts-fold-title"><span>{e.angle}</span><span className="texts-peek">{e.text}</span></span></summary>
                     <p className="texts-body">{e.text}</p>
-                    <div><Button variant="outline" size="sm" onClick={() => start(e.text)}>Start from this</Button></div>
+                    <div className="row"><Button size="sm" onClick={() => start(e.text)}>Start from this</Button><Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(e.text)}>Copy</Button><span className="texts-end texts-count">{[...e.text].length}</span></div>
                   </details>
                 ))}
               </div>

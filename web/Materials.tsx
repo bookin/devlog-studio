@@ -237,7 +237,7 @@ export function MaterialThumb({ m, onRemove, onClick, selected }: { m: Material;
 /** Attached materials with editing and removal, the gallery picker for existing ones, and an upload form. `onEdited` runs after a material is saved or deleted. */
 const SESSION_IMAGE_PREFIX = "si-";
 
-export function MaterialAttach({ attached, all, onChange, attach, defaultDate, onUploaded, onEdited, sessions }: { attached: string[]; all: Material[]; onChange: (ids: string[]) => void; attach: { suggestionId?: string; postId?: string; shotRequestId?: string }; defaultDate?: string; onUploaded: (m: Material[]) => void; onEdited: () => unknown; sessions?: SessionContext }) {
+export function MaterialAttach({ attached, all, onChange, attach, defaultDate, onUploaded, onEdited, sessions, tile }: { /** Draws an attached material in place of the usual thumbnail. */ tile?: (m: Material, index: number, edit: () => void, remove: () => void) => React.ReactNode; attached: string[]; all: Material[]; onChange: (ids: string[]) => void; attach: { suggestionId?: string; postId?: string; shotRequestId?: string }; defaultDate?: string; onUploaded: (m: Material[]) => void; onEdited: () => unknown; sessions?: SessionContext }) {
   const [picking, setPicking] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -278,10 +278,11 @@ export function MaterialAttach({ attached, all, onChange, attach, defaultDate, o
   };
   return (
     <div className="mattach">
-      <div className="mgrid small">
-        {attached.map((id) => byId.get(id)).filter((m): m is Material => !!m).map((m) => (
-          <MaterialThumb key={m.id} m={m} onClick={() => setEditing(m.id)} onRemove={() => onChange(attached.filter((x) => x !== m.id))} />
-        ))}
+      <div className={tile ? "media-tiles" : "mgrid small"}>
+        {attached.map((id) => byId.get(id)).filter((m): m is Material => !!m).map((m, i) => {
+          const edit = () => setEditing(m.id), remove = () => onChange(attached.filter((x) => x !== m.id));
+          return tile ? tile(m, i, edit, remove) : <MaterialThumb key={m.id} m={m} onClick={edit} onRemove={remove} />;
+        })}
       </div>
       <div className="row">
         <Button variant="outline" onClick={() => setPicking(true)}>Attach existing…</Button>
