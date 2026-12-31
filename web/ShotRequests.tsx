@@ -8,13 +8,13 @@ import { MaterialThumb, UploadForm } from "./Materials";
 
 const BLANK = { kind: "beforeAfter" as ShotKind, title: "", instructions: "", before: "", after: "" };
 
-function RequestForm({ postId, use, onDone, onCancel }: { postId?: string; use?: ShotUse; onDone: () => void; onCancel: () => void }) {
+function RequestForm({ postId, textId, use, onDone, onCancel }: { postId?: string; textId?: string; use?: ShotUse; onDone: () => void; onCancel: () => void }) {
   const [form, setForm] = useState(use === "social" ? { ...BLANK, kind: "image" as ShotKind } : BLANK);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true); setErr("");
-    try { await api("/api/shot-requests", "POST", { ...form, postId, use }); onDone(); } catch (e) { setErr((e as Error).message); setBusy(false); }
+    try { await api("/api/shot-requests", "POST", { ...form, postId, textId, use }); onDone(); } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
   return (
     <div className="materials-box">
@@ -83,12 +83,12 @@ function RequestCard({ r, materials, reload, onUploaded, run, busy }: { r: ShotR
   );
 }
 
-/** Pictures to make: for the video or the social posts of one post, or for the whole project when neither is given. */
-export function ShotRequests({ postId, use, materials, onPropose, run, busy, onUploaded }: { postId?: string; use?: ShotUse; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
+/** Pictures to make: for the video or the social posts of one post, for one of the developer's own posts, or for the whole project when none is given. */
+export function ShotRequests({ postId, textId, use, materials, onPropose, run, busy, onUploaded }: { postId?: string; textId?: string; use?: ShotUse; materials: Material[]; onPropose?: () => void; run?: RunFn; busy?: boolean; onUploaded: () => void }) {
   const [list, setList] = useState<ShotRequest[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
-  const load = useCallback(() => { api<ShotRequest[]>("/api/shot-requests").then((all) => { setList(all.filter((r) => (!postId || r.postId === postId) && (!use || usedFor(r, use)))); setErr(""); }, (e) => setErr((e as Error).message)); }, [postId, use]);
+  const load = useCallback(() => { api<ShotRequest[]>("/api/shot-requests").then((all) => { setList(all.filter((r) => (!postId || r.postId === postId) && (!textId || r.textId === textId) && (!use || usedFor(r, use)))); setErr(""); }, (e) => setErr((e as Error).message)); }, [postId, textId, use]);
   useEffect(() => {
     load();
     // An agent hands files in from outside the app, so coming back to the page refreshes it.
@@ -107,7 +107,7 @@ export function ShotRequests({ postId, use, materials, onPropose, run, busy, onU
         <Button variant="outline" onClick={() => setAdding(!adding)}>New request</Button>
       </div>
       {err ? <div className="error">{err}</div> : null}
-      {adding ? <RequestForm postId={postId} use={use} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} /> : null}
+      {adding ? <RequestForm postId={postId} textId={textId} use={use} onDone={() => { setAdding(false); load(); }} onCancel={() => setAdding(false)} /> : null}
       {open.map(card)}
       {list && !open.length && !adding ? <p className="muted small">No open requests.</p> : null}
       {closed.length ? <details><summary>Done and dismissed ({closed.length})</summary>{closed.map(card)}</details> : null}

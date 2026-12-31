@@ -42,11 +42,11 @@ async function withCommits(fields: ShotFields): Promise<ShotFields> {
   return out;
 }
 
-export async function addShotRequest(pid: string, raw: unknown, postId?: string): Promise<ShotRequest> {
+export async function addShotRequest(pid: string, raw: unknown, postId?: string, textId?: string): Promise<ShotRequest> {
   const fields = readShotFields(raw);
   if (!fields) throw bad("Give a title and say what to show");
   if (postId) await loadPost(pid, postId);
-  const request: ShotRequest = { ...(await withCommits(fields)), id: newId("shot"), createdAt: new Date().toISOString(), ...(postId ? { postId } : {}), status: "open", materialIds: [] };
+  const request: ShotRequest = { ...(await withCommits(fields)), id: newId("shot"), createdAt: new Date().toISOString(), ...(postId ? { postId } : {}), ...(textId ? { textId } : {}), status: "open", materialIds: [] };
   await change(pid, (list) => [request, ...list]);
   return request;
 }
@@ -104,17 +104,17 @@ export async function postPictures(ep: Post, topics: Suggestion[], use: ShotUse,
   };
 }
 
-/** Stores the requests an agent proposes for a post. One that can't be used or repeats a title is left out. */
-export async function addProposedShots(epId: string, requests: unknown[], log: (line: string) => void, use: ShotUse = "video") {
+/** Stores the requests an agent proposes for a post, or with `own` for one of the developer's own posts. One that can't be used or repeats a title is left out. */
+export async function addProposedShots(epId: string, requests: unknown[], log: (line: string) => void, use: ShotUse = "video", own = false) {
   const pid = projectId();
-  const titles = new Set((await listShotRequests(pid)).filter((r) => r.postId === epId && usedFor(r, use) && !(r.status === "dismissed" && planned(r))).map((r) => r.title.toLowerCase()));
+  const titles = new Set((await listShotRequests(pid)).filter((r) => (own ? r.textId : r.postId) === epId && usedFor(r, use) && !(r.status === "dismissed" && planned(r))).map((r) => r.title.toLowerCase()));
   let added = 0;
   // The newest request comes first, so the most telling one is added last.
   for (const item of [...requests].reverse()) {
     const raw = { ...(item as object), use };
     const title = readShotFields(raw)?.title.toLowerCase();
     if (title && titles.has(title)) continue;
-    try { await addShotRequest(pid, raw, epId); added++; if (title) titles.add(title); } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
+    try { await (own ? addShotRequest(pid, raw, undefined, epId) : addShotRequest(pid, raw, epId)); added++; if (title) titles.add(title); } catch (err) { log(`Left out one request: ${(err as Error).message}`); }
   }
   if (added) log(`${added} shot request(s) added.`);
   return added;

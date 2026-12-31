@@ -1,3 +1,4 @@
+import type { OwnText } from "../shared/writing.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { query, tx } from "./db.js";
@@ -136,6 +137,16 @@ export function withParts(set: Suggestion, parts: Suggestion[]): Suggestion {
     highlights: all.map((s) => s.highlights).filter(Boolean).join("\n"),
   };
 }
+/** Adds materials to one of the developer's posts and to its topic. A post deleted since takes none. */
+export async function addTextMaterials(pid: string, textId: string, ids: string[]) {
+  await projectWrite(pid, async (c) => {
+    const own = (await c.query<{ data: OwnText }>("SELECT data FROM own_texts WHERE id = $1 AND project_id = $2 FOR UPDATE", [textId, pid])).rows[0]?.data;
+    if (!own) return;
+    await c.query("UPDATE own_texts SET data = $2 WHERE id = $1", [textId, { ...own, materialIds: [...new Set([...(own.materialIds ?? []), ...ids])] }]);
+    const [topic] = await records<Suggestion>(pid, "suggestions", [own.suggestionId], c);
+    await write(c, pid, "suggestions", entity({ ...topic, materialIds: [...new Set([...topic.materialIds, ...ids])] }));
+  });
+}
 export const insertSuggestion = (pid: string, s: Suggestion) => projectWrite(pid, (c) => write(c, pid, "suggestions", entity({ ...s, materialIds: s.materialIds ?? [] })));
 export async function updateSuggestions(pid: string, ids: string[], fn: (items: Suggestion[]) => void | Suggestion[]): Promise<Suggestion[]> {
   return projectWrite(pid, async (c) => {
@@ -204,6 +215,7 @@ export async function deleteMaterial(pid: string, id: string, removeFiles?: () =
       row.data.materialIds = (row.data.materialIds ?? []).filter((ref) => ref !== id);
       await c.query("UPDATE suggestions SET data = $2 WHERE id = $1 AND project_id = $3", [row.data.id, row.data, pid]);
     }
+    await c.query("UPDATE own_texts SET data = jsonb_set(data, '{materialIds}', (data->'materialIds') - $2::text) WHERE project_id = $1 AND data->'materialIds' ? $2::text", [pid, id]);
     const project = (await c.query("SELECT data FROM projects WHERE id = $1", [pid])).rows[0].data;
     project.settings.theme.backgroundMaterialIds = project.settings.theme.backgroundMaterialIds.filter((ref: string) => ref !== id);
     await c.query("UPDATE projects SET data = $2 WHERE id = $1", [pid, project]);

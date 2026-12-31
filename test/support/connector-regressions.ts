@@ -752,6 +752,41 @@ export async function runConnectorRegressions(t: TestContext, remove: (id: strin
     } finally { fs.rmSync(file, { force: true }); }
   });
 
+  await t.test("a post of the developer's own keeps its pictures in order, and new ones join it", async () => {
+    const w = await import("../../server/writing.js");
+    const picture = (id: string): import("../../shared/types.js").Material => ({ id, title: id, createdAt: new Date().toISOString(), date: "2026-11-03", kind: "image", fileName: "a.png", contentType: "image/png", size: 1, key: `materials/${id}/a.png`, thumbKey: `materials/${id}/t.png`, previewKey: `materials/${id}/p.png`, annotation: "", tags: [] });
+    for (const id of ["mat-own-a", "mat-own-b", "mat-own-c"]) await store.saveMaterial(pid, picture(id));
+    const text = async (id: string) => (await w.listOwnTexts(pid)).find((x) => x.id === id)!;
+    const own = await w.addOwnText(pid, "sug-shop", "The shop opened.", ["mat-own-b", "gone", "mat-own-a", "mat-own-b"]);
+    assert.deepEqual(own.materialIds, ["mat-own-b", "mat-own-a"], "the order stays, and unknown or repeated ones are left out");
+    await w.editOwnText(pid, own.id, { text: "The shop has opened." });
+    assert.deepEqual((await text(own.id)).materialIds, ["mat-own-b", "mat-own-a"], "editing the text keeps them");
+    await w.editOwnText(pid, own.id, { materialIds: ["mat-own-a", "mat-own-b"] });
+
+    let asked = "";
+    const agent = (async ({ prompt }: { prompt: string }) => { asked = prompt; return { agent: "claude", output: { requests: [{ kind: "illustration", title: "An open door", instructions: "Light from a shop door", before: "", after: "", slide: 3 }] } }; }) as unknown as typeof runAgent;
+    await inProject(() => w.proposeTextPictures(own.id, () => {}, undefined, agent));
+    await inProject(() => w.proposeTextPictures(own.id, () => {}, undefined, agent));
+    assert.match(asked, /The shop has opened\.[\s\S]*image: mat-own-a/);
+    const mine = (await inProject(() => listShotRequests(pid))).filter((r) => r.textId === own.id);
+    assert.deepEqual(mine.map((r) => [r.title, r.use, r.slide, r.postId]), [["An open door", "social", undefined, undefined]], "the same idea isn't stored twice");
+
+    await store.addTextMaterials(pid, own.id, ["mat-own-c"]);
+    assert.deepEqual((await text(own.id)).materialIds, ["mat-own-a", "mat-own-b", "mat-own-c"]);
+    assert.ok((await store.getSuggestions(pid, ["sug-shop"]))[0].materialIds.includes("mat-own-c"), "the topic gets it too");
+    await store.addTextMaterials(pid, "text-gone", ["mat-own-c"]);
+    await store.deleteMaterial(pid, "mat-own-b");
+    assert.deepEqual((await text(own.id)).materialIds, ["mat-own-a", "mat-own-c"], "a deleted material leaves the post");
+
+    await inProject(() => w.translateOwnText(own.id, () => {}, undefined, (async () => ({ agent: "claude", output: { text: "Магазин открылся." } })) as unknown as typeof runAgent));
+    await w.deleteOwnText(pid, own.id);
+    const [left] = (await w.listOwnTexts(pid)).filter((x) => x.translation?.of === own.id);
+    assert.deepEqual(left.materialIds, ["mat-own-a", "mat-own-c"], "a translation left on its own keeps the pictures");
+    await w.deleteOwnText(pid, left.id);
+    await inProject(() => deleteShotRequest(pid, mine[0].id));
+    for (const id of ["mat-own-a", "mat-own-c"]) await store.deleteMaterial(pid, id);
+  });
+
   await t.test("social texts are written in both languages, and one that doesn't fit is shortened once", async () => {
     const set = (x: string) => ({ threads: { single: " One post. ", chain: ["Only part"] }, x: { single: x, chain: ["First", "Second"] }, telegram: "Channel post", instagram: { caption: "Caption", slides: ["The shop", ""] } });
     const picture = (title: string, kind = "image") => ({ kind, title, instructions: "Show it", before: "", after: "", slide: kind === "video" ? 2 : 0 });

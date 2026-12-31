@@ -9,7 +9,7 @@ import { throwIfCancelled } from "./jobs.js";
 import { ingestFile } from "./materials.js";
 import type { ShotFields } from "../shared/shots.js";
 import { getShotRequest, updateShotRequest } from "./shots.js";
-import { listPosts, loadPost, updatePost } from "./store.js";
+import { addTextMaterials, listPosts, loadPost, updatePost } from "./store.js";
 
 type Log = (line: string) => void;
 
@@ -74,6 +74,7 @@ export async function generateIllustration(requestId: string, log: Log, generato
   });
   await updateShotRequest(pid, request.id, { status: "done", materialIds: [material.id] });
   if (post) await updatePost(pid, post.id, (p) => { p.materialIds = [...new Set([...p.materialIds, material.id])]; });
+  if (request.textId) await addTextMaterials(pid, request.textId, [material.id]);
   log("Illustration added as a material.");
   return material;
 }

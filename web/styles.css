@@ -64,7 +64,7 @@
   .brand span { font-family: var(--font-sans); font-weight: 400; color: var(--muted-foreground); margin-left: 6px; }
   .top .project-switcher { width: 190px; min-width: 130px; flex: 0 1 190px; }
   .top .brand, .top nav a, .top .pill { white-space: nowrap; flex-shrink: 0; }
-  .top nav { display: flex; gap: 14px; flex: 1 0 auto; }
+  .top nav { display: flex; flex-wrap: wrap; gap: 4px 14px; flex: 1 1 auto; }
   .top nav a { text-decoration: none; color: var(--muted-foreground); }
   .top nav a:hover { color: var(--foreground); }
   .top .top-settings { margin-left: auto; white-space: nowrap; flex-shrink: 0; text-decoration: none; color: var(--muted-foreground); }
@@ -109,6 +109,9 @@
   .more { font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
   .discover { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding: 12px; }
   .discover .row input[type="date"], .discover select { width: auto; }
+  /* What a run does stands above its controls, so they stay in one line. */
+  .discover > .row > .grow { flex: 1 1 100%; }
+  .discover > .row + .row, .discover > .model-prices { padding-top: 12px; border-top: 1px solid var(--border); }
   .note-form { margin-top: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
   .note-form input[type="date"] { width: auto; }
   .note { font-size: 13px; }
@@ -370,6 +373,9 @@
   .social-piece { display: flex; flex-direction: column; gap: 6px; }
   .texts-page { display: flex; flex-direction: column; gap: 16px; }
   .texts-list { display: flex; flex-direction: column; gap: 12px; max-width: 1100px; }
+  .texts-list h3.texts-month { margin: 20px 0 6px; font-size: 16px; }
+  .texts-list div:first-child > h3.texts-month:first-child { margin-top: 4px; }
+  .texts-pages { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
   .texts-list-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
   .texts-list-tools > input { flex: 1 1 160px; width: auto; }
   .texts-list-tools form { display: flex; flex: 1 1 240px; gap: 8px; }
@@ -477,6 +483,18 @@
   .texts-voice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; align-items: start; }
   .texts-voice h3, .texts-voice p { margin: 0; }
   .texts-agent { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 1.4fr); gap: 8px 24px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .text-media { display: flex; flex-direction: column; gap: 20px; }
+  .text-media section { display: flex; flex-direction: column; gap: 8px; }
+  .text-media h3 { margin: 0; }
+  .text-media-order { margin: 0; padding-left: 20px; font-size: 13px; list-style: decimal; }
+  .text-media-order li { padding: 2px 0; }
+  .text-media-order li::marker { font-weight: 600; }
+  .text-media-order .grow { display: inline-block; min-width: 0; margin-right: 8px; overflow-wrap: anywhere; }
+  .mgrid.text-media-strip { grid-template-columns: repeat(auto-fill, 84px); }
+  .agent-picker { width: auto; max-width: 100%; }
+  .texts-write .agent-picker, .texts-material .agent-picker { font-size: 13px; padding-block: 4px; height: auto; }
+  .model-prices table { width: auto; margin: 8px 0; font-size: 13px; }
+  .model-prices th, .model-prices td { padding: 3px 16px 3px 0; text-align: left; }
   .texts-agent p { margin: 2px 0 0; }
   @media (max-width: 860px) {
     .texts-desk, .texts-voice, .texts-agent { grid-template-columns: minmax(0, 1fr); }

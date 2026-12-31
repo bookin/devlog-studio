@@ -1,24 +1,17 @@
+import type { MadeBy } from "./agents.js";
 import { normalizeSocial, socialLength, SOCIAL_LIMIT, type SocialLanguage, type SocialPlatform, type SocialSet } from "./social.js";
 
-/** The agent runs of the Texts page. Each can have its own agent and model. */
-export const TEXT_TASKS = ["research", "ideas", "examples", "adapt", "translate", "voice", "samples"] as const;
-export type TextTask = (typeof TEXT_TASKS)[number];
-export type TextAgent = "claude" | "codex";
-/** Without an agent, the task uses the one from the global settings. A model belongs to the chosen agent. */
-export interface AgentChoice { agent?: TextAgent; model?: string }
-export type TextAgents = Record<TextTask, AgentChoice>;
-/** Who made a result. Without a model, the CLI used its own default. */
-export interface MadeBy { agent: TextAgent; model?: string }
-export interface TextAgentsInfo { tasks: TextAgents; /** Who does each task now, after the global settings. */ resolved: Record<TextTask, MadeBy>; defaultBy: MadeBy; models: Record<TextAgent, string[]> }
-
-const MODEL_NAME = /^[a-z0-9][\w.:/[\]-]{0,99}$/i;
-export function normalizeTextAgents(input: unknown): TextAgents {
-  const all = (input ?? {}) as Record<string, any>;
-  return Object.fromEntries(TEXT_TASKS.map((task) => {
-    const { agent, model } = all[task] ?? {};
-    if (agent !== "claude" && agent !== "codex") return [task, {}];
-    return [task, { agent, ...(typeof model === "string" && MODEL_NAME.test(model) ? { model } : {}) }];
-  })) as TextAgents;
+export type TopicOrder = "newest" | "oldest" | "found" | "appeal";
+interface Orderable { workDate: string; createdAt: string; appeal: number }
+/** Topics in the order the Texts page shows them. Equal ones go by appeal, then the newest work first. */
+export function sortTopics<T extends Orderable>(topics: T[], order: TopicOrder): T[] {
+  const newest = (a: T, b: T) => b.workDate.localeCompare(a.workDate);
+  const by: Record<TopicOrder, (a: T, b: T) => number> = {
+    newest, oldest: (a, b) => -newest(a, b), appeal: (a, b) => b.appeal - a.appeal,
+    // One run stores its topics within minutes of each other, so its topics keep the order of their work.
+    found: (a, b) => b.createdAt.slice(0, 13).localeCompare(a.createdAt.slice(0, 13)) || newest(a, b),
+  };
+  return [...topics].sort((a, b) => by[order](a, b) || b.appeal - a.appeal || newest(a, b));
 }
 
 /** How a set of examples hangs together: separate takes on the topic, or posts that continue one another. */
@@ -80,6 +73,8 @@ export interface OwnText {
   updatedAt: string;
   suggestionId: string;
   text: string;
+  /** Pictures and videos that go out with the post, in order. A translation uses those of its post. */
+  materialIds?: string[];
   adapted?: AdaptedText;
   /** The style the voice files this text under, and the text as it was when it was read for that. */
   styleId?: string;

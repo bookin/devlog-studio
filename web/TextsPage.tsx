@@ -7,35 +7,30 @@ import { api, fmtDate, projectHref, shortTime, useJob, type AppState, type Job }
 import { usePersistent } from "./persistent";
 import { interfaceLanguage } from "./interface-language";
 import { JOB_FINISHED } from "./JobDock";
+import { AgentPicker, byName, ModelPrices } from "./AgentPicker";
+import { TEXT_TASKS, type TextTask } from "../shared/agents";
+import { TextMedia, topicMaterials } from "./TextMedia";
+import { MaterialThumb } from "./Materials";
 import { WorkOnPost } from "./Calendar";
 import { JoinBar, TopicLinks, TopicMarks, useTopicFilter } from "./TopicSets";
 import { ChainCard, Piece } from "./SocialStep";
 import type { Suggestion } from "../shared/types";
-import { awaitsLearning, languageOf, platformsToFit, translationTarget, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, TEXT_TASKS, type TextAgent, type TextAgentsInfo, type TextTask, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
+import { sortTopics, type TopicOrder, awaitsLearning, languageOf, platformsToFit, translationTarget, type ExampleSet, type ExampleShape, type OwnText, type TopicResearch, type Voice, type VoiceSample } from "../shared/writing";
 import { SOCIAL_LIMIT, socialLength, type SocialPlatform, type SocialSet } from "../shared/social";
 
 interface Texts { own: OwnText[]; examples: ExampleSet[]; research?: TopicResearch[] }
 interface VoiceInfo { voice: Voice | null; samples?: VoiceSample[]; waiting: number; texts: Array<{ id: string; styleId?: string; text: string; createdAt: string }> }
-const AGENT_NAME: Record<TextAgent, string> = { claude: "Claude", codex: "Codex" };
-const byName = (by: MadeBy) => `${AGENT_NAME[by.agent]}${by.model ? ` ${by.model}` : ""}`;
-const AgentsContext = React.createContext<TextAgentsInfo | null>(null);
-/** Who will do a task, next to the button that starts it. Leads to where that is chosen. */
-function Doer({ task }: { task: TextTask }) {
-  const info = React.useContext(AgentsContext);
-  return info ? <a className="tag small" href={projectHref("/texts/agents")} title="Choose who does this">{byName(info.resolved[task])}</a> : null;
-}
 type Filter = "open" | "written" | "all";
 
 /** Topics to write about, with the developer's own posts, examples to start from and the voice learned from what they wrote. */
 export function TextsPage({ state, path, reload }: { state: AppState; path: string; reload: () => Promise<void> }) {
   const [texts, setTexts] = useState<Texts | null>(null);
   const [voice, setVoice] = useState<VoiceInfo | null>(null);
-  const [agents, setAgents] = useState<TextAgentsInfo | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(async () => {
     try {
-      const [t, v, a] = await Promise.all([api<Texts>("/api/texts"), api<VoiceInfo>("/api/texts/voice"), api<TextAgentsInfo>("/api/texts/agents")]);
-      setTexts(t); setVoice(v); setAgents(a);
+      const [t, v] = await Promise.all([api<Texts>("/api/texts"), api<VoiceInfo>("/api/texts/voice")]);
+      setTexts(t); setVoice(v);
     } catch (e) { setErr((e as Error).message); }
   }, []);
   useEffect(() => {
@@ -49,19 +44,17 @@ export function TextsPage({ state, path, reload }: { state: AppState; path: stri
   const id = onVoice || onAgents ? undefined : /^\/texts\/(.+)$/.exec(path)?.[1];
   const topic = state.suggestions.find((s) => s.id === id);
   return (
-    <AgentsContext.Provider value={agents}>
     <div className="panel pad texts-page">
       <div className="row">
         <SegTabs value={onVoice ? "voice" : onAgents ? "agents" : "topics"} onChange={(v) => { location.hash = projectHref(v === "topics" ? "/texts" : `/texts/${v}`); }} items={[{ value: "topics", label: "Topics" }, { value: "voice", label: "My voice" }, { value: "agents", label: "Who does what" }]} />
       </div>
       {err ? <div className="error">{err}</div> : null}
-      {!texts || !voice || !agents ? (err ? null : <p className="muted">Loading…</p>) : onAgents ? <AgentsPanel info={agents} onSaved={setAgents} /> : onVoice ? <VoicePanel info={voice} reload={load} /> : (
+      {!texts || !voice ? (err ? null : <p className="muted">Loading…</p>) : onAgents ? <AgentsPanel /> : onVoice ? <VoicePanel info={voice} reload={load} /> : (
         topic
-          ? <TopicDesk key={topic.id} topic={topic} topics={state.suggestions} reloadTopics={reload} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} />
+          ? <TopicDesk key={topic.id} topic={topic} topics={state.suggestions} media={state.materials} reloadTopics={reload} texts={texts} voice={voice.voice} hasVoice={!!voice.voice || !!voice.samples?.some((s) => s.analysis)} reload={load} />
           : <TopicList topics={state.suggestions} texts={texts} reload={reload} />
       )}
     </div>
-    </AgentsContext.Provider>
   );
 }
 
@@ -71,48 +64,22 @@ const TASK: Record<TextTask, { name: string; what: string }> = {
   examples: { name: "Write examples", what: "Writes posts from the collected facts, or from the code when there are none." },
   adapt: { name: "Fit to platforms", what: "Shortens or splits your post where it's too long." },
   translate: { name: "Translate a post", what: "Writes your post in the other language, Russian or English." },
+  pictures: { name: "Suggest pictures", what: "Reads your post and the project, and says what to show with it. It draws nothing." },
   voice: { name: "Learn my voice", what: "Sorts your posts into styles." },
   samples: { name: "Read posts I like", what: "Works out what makes them good." },
 };
 /** Which agent and model does each task of this page. */
-function AgentsPanel({ info, onSaved }: { info: TextAgentsInfo; onSaved: (info: TextAgentsInfo) => void }) {
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const set = async (task: TextTask, choice: TextAgentsInfo["tasks"][TextTask]) => {
-    setErr(""); setBusy(true);
-    try { onSaved(await api<TextAgentsInfo>("/api/texts/agents", "PUT", { ...info.tasks, [task]: choice })); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
+function AgentsPanel() {
   return (
     <div className="texts-topic-page">
       <p>Nothing here runs by itself. Each task starts only from its button and uses the agent chosen here, in every project.</p>
-      {err ? <div className="error">{err}</div> : null}
-      {TEXT_TASKS.map((task) => {
-        const { agent, model } = info.tasks[task];
-        const models = agent ? [...new Set([...info.models[agent], ...(model ? [model] : [])])] : [];
-        return (
-          <div key={task} className="texts-agent">
-            <div><b>{TASK[task].name}</b><p className="muted small">{TASK[task].what}</p></div>
-            <div className="row">
-              <label className="inline-field">Agent
-                <select disabled={busy} value={agent ?? ""} onChange={(e) => set(task, e.target.value ? { agent: e.target.value as TextAgent } : {})}>
-                  <option value="">From global settings</option>
-                  <option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
-                </select>
-              </label>
-              {agent ? (
-                <label className="inline-field">Model
-                  <select disabled={busy} value={model ?? ""} onChange={(e) => set(task, { agent, ...(e.target.value ? { model: e.target.value } : {}) })}>
-                    <option value="">Not chosen</option>
-                    {models.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </label>
-              ) : null}
-              <span className="muted small">Runs with: <b>{byName(info.resolved[task])}</b>{info.resolved[task].model ? null : <span>, the CLI's own default model</span>}</span>
-            </div>
-          </div>
-        );
-      })}
+      {TEXT_TASKS.map((task) => (
+        <div key={task} className="texts-agent">
+          <div><b>{TASK[task].name}</b><p className="muted small">{TASK[task].what}</p></div>
+          <div className="row"><AgentPicker task={task} /></div>
+        </div>
+      ))}
+      <ModelPrices />
       <p className="muted small">The default agent and model for all of Studio are under <a href="#/settings">Global settings</a>.</p>
     </div>
   );
@@ -126,6 +93,8 @@ const Badge = ({ tone, icon, children }: { tone: Tone; icon: IconData; children:
 
 const draftKey = (topicId: string) => `textDraft.${topicId}`;
 const hasDraft = (topicId: string) => { try { return !!JSON.parse(localStorage.getItem(`devlog.${draftKey(topicId)}`) ?? '""').trim(); } catch { return false; } };
+
+const PAGE = 20;
 
 function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Texts; reload: () => Promise<void> }) {
   const [filter, setFilter] = usePersistent<Filter>("textsFilter", "open");
@@ -143,11 +112,22 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
     };
     return { written: count(texts.own.filter((t) => !t.translation), () => 1), examples: count(texts.examples, (s) => s.examples.length), ideas: count(texts.research ?? [], (r) => r.ideas.length) };
   }, [texts]);
-  const shown = topics
-    .filter(show.shows)
-    .filter((s) => (work.written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged"))
-    .filter((s) => !q || `${s.title} ${s.hook} ${s.summary}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => b.workDate.localeCompare(a.workDate) || b.appeal - a.appeal);
+  const [order, setOrder] = usePersistent<TopicOrder>("textsOrder", "newest");
+  const [page, setPage] = useState(0);
+  const top = useRef<HTMLDivElement>(null);
+  const match = (s: Suggestion) => show.shows(s) && (!q || `${s.title} ${s.hook} ${s.summary}`.toLowerCase().includes(q.toLowerCase()));
+  const hidden = topics.filter((s) => match(s) && !work.written.has(s.id) && (s.status === "dismissed" || s.status === "merged")).length;
+  const found = sortTopics(topics
+    .filter(match)
+    .filter((s) => (work.written.has(s.id) ? filter !== "open" : filter !== "written" && s.status !== "dismissed" && s.status !== "merged")), order);
+  useEffect(() => setPage(0), [filter, show.show, q, order]);
+  const pages = Math.max(1, Math.ceil(found.length / PAGE));
+  const at = Math.min(page, pages - 1);
+  const shown = found.slice(at * PAGE, (at + 1) * PAGE);
+  const turn = (to: number) => { setPage(to); top.current?.scrollIntoView({ block: "start" }); };
+  /** Only a list in the order of the work can be split into months. */
+  const byDate = order === "newest" || order === "oldest";
+  const month = (date: string) => { const name = day(date, { month: "long", year: "numeric" }).replace(/\s*г\.$/, ""); return name[0].toUpperCase() + name.slice(1); };
   const add = async () => {
     setErr("");
     try {
@@ -159,7 +139,7 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
   };
   const day = (date: string, part: Intl.DateTimeFormatOptions) => new Date(`${date}T12:00:00`).toLocaleDateString(interfaceLanguage(), part);
   return (
-    <div className="texts-list">
+    <div className="texts-list" ref={top}>
       <div className="texts-list-tools">
         <SegTabs value={filter} onChange={setFilter} items={[{ value: "open", label: "To write" }, { value: "written", label: "Written" }, { value: "all", label: "All" }]} />
         {show.control}
@@ -169,13 +149,27 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
           <Button variant="outline" type="submit" disabled={!title.trim()}>Add</Button>
         </form>
       </div>
+      <div className="row">
+        <span className="muted small">{found.length ? `Topics ${at * PAGE + 1}–${at * PAGE + shown.length} of ${found.length}` : "Topics: 0"}</span>
+        {hidden ? <span className="muted small" title="Dismissed and merged topics are in the Calendar, under Triage list">{`Hidden, dismissed or merged: ${hidden}`}</span> : null}
+        <label className="inline-field texts-end">Order
+          <select value={order} onChange={(e) => setOrder(e.target.value as TopicOrder)}>
+            <option value="newest">Newest work first</option>
+            <option value="oldest">Oldest work first</option>
+            <option value="found">Found last first</option>
+            <option value="appeal">Most interesting first</option>
+          </select>
+        </label>
+      </div>
       {err ? <div className="error small">{err}</div> : null}
       <div>
-        {shown.map((s, i) => (
-          <div key={s.id} className={`texts-row-line ${s.workDate === shown[i - 1]?.workDate ? "" : "first"} ${s.parts ? "set" : ""}`}>
+        {shown.map((s, i) => { const sameDay = byDate && s.workDate === shown[i - 1]?.workDate; return (
+          <React.Fragment key={s.id}>
+          {byDate && s.workDate.slice(0, 7) !== shown[i - 1]?.workDate.slice(0, 7) ? <h3 className="texts-month">{month(s.workDate)}</h3> : null}
+          <div className={`texts-row-line ${sameDay ? "" : "first"} ${s.parts ? "set" : ""}`}>
           <label className="texts-row-pick"><input type="checkbox" aria-label={s.title} checked={selected.includes(s.id)} onChange={(e) => setSelected((x) => (e.target.checked ? [...x, s.id] : x.filter((id) => id !== s.id)))} /></label>
           <a className="texts-row" href={projectHref(`/texts/${s.id}`)}>
-            <span className="texts-row-date" title={s.workDate}>{s.workDate === shown[i - 1]?.workDate ? null : <><b>{day(s.workDate, { day: "numeric" })}</b>{day(s.workDate, { month: "short" }).replace(".", "")}</>}</span>
+            <span className="texts-row-date" title={s.workDate}>{sameDay ? null : <><b>{day(s.workDate, { day: "numeric" })}</b>{day(s.workDate, { month: "short" }).replace(".", "")}{byDate ? null : <span>{s.workDate.slice(0, 4)}</span>}</>}</span>
             <span className="texts-row-main">
               <span className="texts-row-title">{s.title} <span className={`texts-kind k-${s.kind}`}>{s.kind}</span></span>
               {s.hook || s.summary ? <span className="texts-row-hook">{s.hook || s.summary}</span> : null}
@@ -190,8 +184,16 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
             </span>
           </a>
           </div>
-        ))}
+          </React.Fragment>
+        ); })}
       </div>
+      {pages > 1 ? (
+        <nav className="texts-pages" aria-label="Pages">
+          <Button variant="outline" size="sm" disabled={!at} onClick={() => turn(at - 1)}>Back</Button>
+          {Array.from({ length: pages }, (_, n) => <Button key={n} variant={n === at ? "default" : "ghost"} size="sm" aria-current={n === at ? "page" : undefined} onClick={() => turn(n)}>{n + 1}</Button>)}
+          <Button variant="outline" size="sm" disabled={at === pages - 1} onClick={() => turn(at + 1)}>Next</Button>
+        </nav>
+      ) : null}
       <JoinBar selected={selected} setSelected={setSelected} reload={reload} />
       {!shown.length ? <p className="muted">No topics here. The Calendar finds them in your work, or add your own above.</p> : null}
     </div>
@@ -200,10 +202,10 @@ function TopicList({ topics, texts, reload }: { topics: Suggestion[]; texts: Tex
 
 const PLATFORM_NAME: Record<SocialPlatform, string> = { x: "X", threads: "Threads", instagram: "Instagram", telegram: "Telegram" };
 const PLATFORM_ICON: Record<SocialPlatform, IconData> = { x: NewTwitterIcon, threads: ThreadsIcon, instagram: InstagramIcon, telegram: TelegramIcon };
-type Material = "ideas" | "facts" | "examples";
+type Material = "ideas" | "facts" | "examples" | "media";
 
 /** Where one topic's posts are written: the text on one side, everything known about the topic on the other. */
-function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload }: { topic: Suggestion; topics: Suggestion[]; reloadTopics: () => Promise<void>; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
+function TopicDesk({ topic, topics, media, reloadTopics, texts, voice, hasVoice, reload }: { topic: Suggestion; topics: Suggestion[]; media: AppState["materials"]; reloadTopics: () => Promise<void>; texts: Texts; voice: Voice | null; hasVoice: boolean; reload: () => Promise<void> }) {
   const mine = texts.own.filter((t) => t.suggestionId === topic.id);
   const isTranslation = (t: OwnText) => mine.some((o) => o.id === t.translation?.of);
   // A translation stands right after its post.
@@ -215,6 +217,7 @@ function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload
   // Kept in the browser, so closing the page doesn't lose an unfinished post or edit.
   const [draft, setDraft] = usePersistent(draftKey(topic.id), "");
   const [edits, setEdits] = usePersistent<Record<string, string>>(`textEdits.${topic.id}`, {});
+  const [draftMedia, setDraftMedia] = usePersistent<string[]>(`textMedia.${topic.id}`, []);
   const [active, setActive] = useState(() => (draft.trim() || !own.length ? "new" : own[0].id));
   const [material, setMaterial] = useState<Material>("ideas");
   const [err, setErr] = useState("");
@@ -250,13 +253,19 @@ function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload
   };
   const save = () => act(async () => {
     if (post) { await api(`/api/texts/${post.id}`, "PUT", { text }); await reload(); forget(post.id); return; }
-    const saved = await api<OwnText>("/api/texts", "POST", { suggestionId: topic.id, text: draft });
+    const saved = await api<OwnText>("/api/texts", "POST", { suggestionId: topic.id, text: draft, materialIds: draftMedia });
     await reload();
     setDraft("");
+    setDraftMedia([]);
     show(saved.id);
   });
   const translation = post && mine.find((t) => t.translation?.of === post.id);
   const source = post?.translation && mine.find((t) => t.id === post.translation!.of);
+  // A post and its translation go out with the same pictures.
+  const withMedia = source ?? post;
+  const chosen = withMedia ? withMedia.materialIds ?? [] : draftMedia;
+  const setChosen = async (ids: string[]) => { if (!withMedia) return setDraftMedia(ids); await api(`/api/texts/${withMedia.id}`, "PUT", { materialIds: ids }); await reload(); };
+  const reloadMedia = async () => { await Promise.all([reload(), reloadTopics()]); };
   const translating = useJob((j) => { if (j.status === "failed") setErr(j.error ?? "The task failed"); void reload(); });
   const translate = () => {
     if (!post || (translation && !confirm("Translate again? It replaces the translation, with your edits."))) return;
@@ -280,6 +289,7 @@ function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload
         <section className="texts-write" aria-label="My post">
           {own.length ? <SegTabs value={post ? post.id : "new"} onChange={show} items={[...own.map((t) => ({ value: t.id, label: <><span>{nameOf(t)}</span>{edits[t.id] !== undefined ? <span title="Not saved">•</span> : null}</> })), { value: "new", label: <>+ <span>New post</span></> }]} /> : null}
           <textarea ref={field} className="texts-field" aria-label={post ? "My post" : "Write your post"} value={text} placeholder="In your own words. One topic can have several posts." onSelect={() => { placed.current = true; }} onChange={(e) => setText(e.target.value)} />
+          {chosen.length ? <div className="mgrid text-media-strip">{chosen.flatMap((id) => media.filter((m) => m.id === id)).map((m) => <MaterialThumb key={m.id} m={m} onClick={() => setMaterial("media")} />)}</div> : null}
           <Fits text={text} />
           <div className="row">
             <Button disabled={!text.trim() || (!!post && !dirty)} onClick={save}>{post ? "Save changes" : "Save post"}</Button>
@@ -290,7 +300,7 @@ function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload
           {post && !post.translation ? (
             <div className="row">
               <Button variant="outline" size="sm" disabled={translating.running || dirty} title={dirty ? "Save your changes first." : undefined} onClick={translate}>{translating.running ? "Translating…" : translationTarget(post.text) === "en" ? "Translate into English" : "Translate into Russian"}</Button>
-              <Doer task="translate" />
+              <AgentPicker task="translate" />
               {translation ? <Button variant="link" size="sm" onClick={() => show(translation.id)}>See the translation</Button> : null}
             </div>
           ) : null}
@@ -298,7 +308,8 @@ function TopicDesk({ topic, topics, reloadTopics, texts, voice, hasVoice, reload
           {err ? <div className="error">{err}</div> : null}
           {post ? <Versions key={post.id} own={post} dirty={dirty} style={voice?.styles.find((s) => s.id === post.styleId)?.name} reload={reload} /> : null}
         </section>
-        <MaterialPanel topic={topic} research={research} sets={sets} hasVoice={hasVoice} tab={material} setTab={setMaterial} text={text} insert={insert} start={start} reload={reload} />
+        <MaterialPanel topic={topic} research={research} sets={sets} hasVoice={hasVoice} tab={material} setTab={setMaterial} text={text} insert={insert} start={start} reload={reload} mediaCount={new Set([...chosen, ...topicMaterials(topic, topics)]).size}
+          media={<TextMedia key={withMedia?.id ?? "new"} topic={topic} topics={topics} materials={media} chosen={chosen} setChosen={setChosen} textId={withMedia?.id} reloadState={reloadMedia} />} />
       </div>
     </div>
   );
@@ -336,7 +347,7 @@ function Versions({ own, dirty, style, reload }: { own: OwnText; dirty: boolean;
     <div className="texts-versions">
       <div className="row">
         <h3>For the platforms</h3>
-        {needsAgent ? <Doer task="adapt" /> : null}
+        {needsAgent ? <AgentPicker task="adapt" /> : null}
         <Button variant="outline" size="sm" className="texts-end" disabled={job.running || dirty} title="Your text goes out word for word where it fits. The agent only shortens or splits it for platforms with a smaller limit." onClick={fit}>{job.running ? "Fitting…" : own.adapted ? "Fit to platforms again" : "Fit to platforms"}</Button>
       </div>
       {err ? <div className="error small">{err}</div> : null}
@@ -364,8 +375,8 @@ function Take({ value, text, insert, className = "", children }: { value: string
 
 const BASIS: Record<TopicResearch["facts"]["numbers"][number]["basis"], string> = { measured: "measured", calculated: "calculated", estimated: "estimate", claimed: "not checked" };
 
-/** Ideas, facts and examples of a topic, beside the post. */
-function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, insert, start, reload }: { topic: Suggestion; research?: TopicResearch; sets: ExampleSet[]; hasVoice: boolean; tab: Material; setTab: (tab: Material) => void; text: string; insert: (piece: string) => void; start: (example: string) => void; reload: () => Promise<void> }) {
+/** Ideas, facts, examples and media of a topic, beside the post. */
+function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, insert, start, reload, media, mediaCount }: { media: React.ReactNode; mediaCount: number; topic: Suggestion; research?: TopicResearch; sets: ExampleSet[]; hasVoice: boolean; tab: Material; setTab: (tab: Material) => void; text: string; insert: (piece: string) => void; start: (example: string) => void; reload: () => Promise<void> }) {
   const [shape, setShape] = usePersistent<ExampleShape>("exampleShape", "variants");
   const [inVoice, setInVoice] = usePersistent("examplesInVoice", true);
   const [focus, setFocus] = usePersistent(`textFocus.${topic.id}`, "");
@@ -388,21 +399,21 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
     <div className="texts-invite">
       <p>The agent reads the commits, the code and your conversations with agents about this work. It returns facts with figures and several posts you could write.</p>
       {focusField}
-      <div className="row"><Button disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect facts and post ideas"}</Button><Doer task="research" /></div>
+      <div className="row"><Button disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect facts and post ideas"}</Button><AgentPicker task="research" /></div>
       <p className="muted small">One longer run.</p>
     </div>
   );
   return (
     <aside className="texts-material" aria-label="Material">
       <div className="texts-material-tabs">
-        <SegTabs variant="line" value={tab} onChange={setTab} items={[{ value: "ideas", label: tabLabel("Ideas", research?.ideas.length ?? 0) }, { value: "facts", label: tabLabel("Facts", 0) }, { value: "examples", label: tabLabel("Examples", total) }]} />
+        <SegTabs variant="line" value={tab} onChange={setTab} items={[{ value: "ideas", label: tabLabel("Ideas", research?.ideas.length ?? 0) }, { value: "facts", label: tabLabel("Facts", 0) }, { value: "examples", label: tabLabel("Examples", total) }, { value: "media", label: tabLabel("Media", mediaCount) }]} />
       </div>
       <div className="texts-material-body" key={tab}>
         {err ? <div className="error small">{err}</div> : null}
         {tab === "ideas" && research ? (
           <div className="texts-example-tools">
             {focusField}
-            <div className="row"><Button variant="outline" size="sm" disabled={thinking.running} onClick={suggest}>{thinking.running ? "Looking for ideas…" : "Suggest other ideas"}</Button><Doer task="ideas" /></div>
+            <div className="row"><Button variant="outline" size="sm" disabled={thinking.running} onClick={suggest}>{thinking.running ? "Looking for ideas…" : "Suggest other ideas"}</Button><AgentPicker task="ideas" /></div>
           </div>
         ) : null}
         {tab === "ideas" ? research ? research.ideas.map((idea, i) => {
@@ -415,20 +426,21 @@ function MaterialPanel({ topic, research, sets, hasVoice, tab, setTab, text, ins
               <div><div className="label">What to put in</div>{idea.facts.map((f, k) => <Take key={k} value={f} text={text} insert={insert} />)}</div>
               <div className="row">
                 <Button variant="outline" size="sm" disabled={writing.running} onClick={() => write(idea.title)}>{writing.running ? "Writing examples…" : "Show me an example"}</Button>
-                <Doer task="examples" />
+                <AgentPicker task="examples" />
                 {made ? <Button variant="link" size="sm" onClick={() => setTab("examples")}>See its examples</Button> : null}
               </div>
             </details>
           );
         }) : invite : null}
-        {tab === "facts" ? research ? <Facts topic={topic} research={research} text={text} insert={insert} reload={reload} act={act} footer={<><Button variant="outline" size="sm" disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect again"}</Button><Doer task="research" /></>} /> : invite : null}
+        {tab === "facts" ? research ? <Facts topic={topic} research={research} text={text} insert={insert} reload={reload} act={act} footer={<><Button variant="outline" size="sm" disabled={collecting.running} onClick={collect}>{collecting.running ? "Collecting facts…" : "Collect again"}</Button><AgentPicker task="research" /></>} /> : invite : null}
+        {tab === "media" ? <div className="text-media">{media}</div> : null}
         {tab === "examples" ? (
           <>
             <div className="texts-example-tools">
               {focusField}
               <div className="row">
                 <Button variant={total ? "outline" : "default"} size="sm" disabled={writing.running} onClick={() => write()}>{writing.running ? "Writing examples…" : total ? "Write more examples" : "Write examples"}</Button>
-                <Doer task="examples" />
+                <AgentPicker task="examples" />
               </div>
               <div className="row">
                 <label className="inline-field">As
@@ -508,7 +520,7 @@ function VoicePanel({ info, reload }: { info: VoiceInfo; reload: () => Promise<v
       <p>Studio sorts the posts you write into styles and keeps them as your voice. It covers all projects.</p>
       <div className="row">
         <Button disabled={job.running || !waiting} onClick={() => learn(false)}>{job.running ? "Reading your posts…" : "Learn from new posts"}</Button>
-        <Doer task="voice" />
+        <AgentPicker task="voice" />
         <span className="muted small">New posts: {waiting}</span>
         {voice && texts.length ? <Button variant="ghost" size="sm" disabled={job.running} onClick={() => { if (confirm("Read all your posts again and replace the styles?")) void learn(true); }}>Start over from all posts</Button> : null}
       </div>
@@ -563,7 +575,7 @@ function Samples({ samples, reload }: { samples: VoiceSample[]; reload: () => Pr
       {samples.length ? (
         <div className="row">
           <Button variant="outline" disabled={job.running || !waiting} onClick={() => { setErr(""); job.start("/api/texts/samples/read").catch((e: Error) => setErr(e.message)); }}>{job.running ? "Reading the examples…" : "Work out what makes them good"}</Button>
-          <Doer task="samples" />
+          <AgentPicker task="samples" />
           <span className="muted small">New examples: {waiting}</span>
         </div>
       ) : null}

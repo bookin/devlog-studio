@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adaptedSet, awaitsLearning, normalizeTextAgents, pastedPosts, platformsToFit, translationTarget, type OwnText } from "../shared/writing.js";
+import { sortTopics, adaptedSet, awaitsLearning, pastedPosts, platformsToFit, translationTarget, type OwnText } from "../shared/writing.js";
+import { modelInfo, modelLabel, normalizeAgentChoices } from "../shared/agents.js";
 import { adaptPrompt, translatePrompt, voiceBlock, voicePrompt } from "../server/prompts.js";
 import { relevantTalk, topicKeys } from "../server/writing.js";
 import type { TalkLine } from "../server/ingress/sessions.js";
@@ -54,8 +55,26 @@ test("a topic's conversation keeps its sessions, and from others what names it",
 });
 
 test("a task's agent and model are kept only when they make sense", () => {
-  const t = normalizeTextAgents({ research: { agent: "claude", model: "opus" }, examples: { agent: "codex", model: "--dangerous" }, adapt: { model: "opus" }, voice: { agent: "other" }, extra: {} });
-  assert.deepEqual(t, { research: { agent: "claude", model: "opus" }, ideas: {}, examples: { agent: "codex" }, adapt: {}, translate: {}, voice: {}, samples: {} });
+  const t = normalizeAgentChoices({ research: { agent: "claude", model: "opus" }, examples: { agent: "codex", model: "--dangerous" }, adapt: { model: "opus" }, voice: { agent: "other" }, extra: {} });
+  assert.deepEqual(t, { research: { agent: "claude", model: "opus" }, ideas: {}, examples: { agent: "codex" }, adapt: {}, translate: {}, pictures: {}, voice: {}, samples: {}, discover: {}, backfill: {}, review: {}, story: {}, post: {} });
+});
+
+test("a model shows its price, and an unknown one only its name", () => {
+  assert.equal(modelLabel("opus"), "opus · $4 / $20");
+  assert.equal(modelLabel("opus[1m]"), "opus[1m] · $4 / $20");
+  assert.equal(modelLabel("haiku"), "haiku · $0.10 / $0.50");
+  assert.equal(modelLabel("model-x"), "model-x");
+  assert.equal(modelInfo(undefined), undefined);
+});
+
+test("topics go by work, by when they were found, or by appeal", () => {
+  const topic = (id: string, workDate: string, createdAt: string, appeal: number) => ({ id, workDate, createdAt, appeal });
+  const all = [topic("old", "2025-12-30", "2026-12-30T23:13:00Z", 5), topic("new", "2026-12-25", "2026-12-25T22:24:00Z", 2), topic("top", "2026-12-25", "2026-12-25T22:24:05Z", 4)];
+  const ids = (order: Parameters<typeof sortTopics>[1]) => sortTopics(all, order).map((t) => t.id);
+  assert.deepEqual(ids("newest"), ["top", "new", "old"]);
+  assert.deepEqual(ids("oldest"), ["old", "top", "new"]);
+  assert.deepEqual(ids("found"), ["old", "top", "new"]);
+  assert.deepEqual(ids("appeal"), ["old", "top", "new"]);
 });
 
 test("a post is translated into the other language", () => {

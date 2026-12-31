@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AgentPicker } from "./AgentPicker";
 import { Button } from "@/components/ui/button";
 import { api, fmtDate, type AppState, type Job } from "./api";
 import { CommitList } from "./CommitLinks";
@@ -40,7 +41,6 @@ export function StoryFlow({ state, reload, selectedDay, around, request, setRequ
   const [drafts, setDrafts] = useState<StoryDraft[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState("");
-  const [agent, setAgent] = useState(state.settings.agent);
   const started = useRef<{ jobId: string; request: StoryRequest; replaces?: string } | null>(null);
   const [replaces, setReplaces] = useState<string>();
   // Text survives an accidental close of the dialog, per retold suggestion.
@@ -82,7 +82,7 @@ export function StoryFlow({ state, reload, selectedDay, around, request, setRequ
     if (!open) return;
     setError("");
     try {
-      const job = await api<Job>("/api/suggestions/story-drafts", "POST", { ...open, agent });
+      const job = await api<Job>("/api/suggestions/story-drafts", "POST", open);
       started.current = { jobId: job.id, request: open, replaces };
       unsent.current.delete(open.retellId ?? "");
       setReplaces(undefined);
@@ -129,12 +129,7 @@ export function StoryFlow({ state, reload, selectedDay, around, request, setRequ
             <div className="row story-range">
               <label>Search from<input type="date" value={open.from} onChange={(e) => { if (e.target.value) edit({ from: e.target.value }); }} /></label>
               <label>to<input type="date" value={open.to} onChange={(e) => { if (e.target.value) edit({ to: e.target.value }); }} /></label>
-              <label>Agent
-                <select value={agent} onChange={(e) => setAgent(e.target.value as "claude" | "codex")}>
-                  <option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
-                </select>
-              </label>
+              <label>Agent and model<AgentPicker task="story" /></label>
               {selectedDay ? QUICK_RANGES.map((days) => (
                 <Button key={days} variant="outline" onClick={() => edit({ from: shifted(selectedDay, -days), to: shifted(selectedDay, days) })}>{selectedDay} ± {days}</Button>
               )) : null}

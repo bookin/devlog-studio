@@ -1,5 +1,6 @@
 import { normalizeSocial } from "../shared/social.js";
-import { addOwnText, adaptOwnText, deleteExampleSet, deleteOwnText, editOwnText, learnVoice, listExampleSets, listOwnTexts, voiceOverview, writeExamples, addSample, deleteSample, editResearchNotes, listResearch, readSamples, researchTopic, agentFor, saveTextAgents, suggestIdeas, textAgentsInfo, translateOwnText } from "./writing.js";
+import { addOwnText, adaptOwnText, deleteExampleSet, deleteOwnText, editOwnText, learnVoice, listExampleSets, listOwnTexts, voiceOverview, writeExamples, addSample, deleteSample, editResearchNotes, listResearch, readSamples, proposeTextPictures, researchTopic, suggestIdeas, translateOwnText } from "./writing.js";
+import { agentFor, agentsInfo, saveAgentChoices, withAgent } from "./agents.js";
 import { addShotRequest, deleteShotRequest, getShotRequest, listShotRequests, proposeShotRequests, shotTask, updateShotRequest } from "./shots.js";
 import crypto from "node:crypto";
 import type { StoryRequest } from "../shared/types.js";
@@ -17,6 +18,7 @@ import { config, saveConfig, loadConfig, globalConfig, saveGlobal, publicConfig,
 import { migrate } from "./db.js";
 import {
   deleteNote,
+  addTextMaterials,
   getSuggestions,
   getSnapshot,
   insertNote,
@@ -160,7 +162,7 @@ projectApi.get(
   }),
 );
 
-projectApi.post("/discover", h((req) => startJob("discover", "global", (log) => runProposals(log, agentOf(req)))));
+projectApi.post("/discover", h((req) => startJob("discover", "global", (log) => withAgent("discover", () => runProposals(log, agentOf(req))))));
 
 projectApi.get("/feeds", h(() => feedInfo()));
 projectApi.get("/session-review", h(() => sessionReviewInfo()));
@@ -169,7 +171,7 @@ projectApi.post(
   h((req) => {
     const { from, to } = req.body ?? {};
     if (!isDate(from) || !isDate(to) || from > to) throw bad("Choose a valid date range");
-    return startJob("sessionReview", "global", (log) => runSessionReview(from, to, req.body.rerun === true, log, agentOf(req)));
+    return startJob("sessionReview", "global", (log) => withAgent("review", () => runSessionReview(from, to, req.body.rerun === true, log, agentOf(req))));
   }),
 );
 projectApi.post("/suggestions/:id/proposed-edit", h((req) => resolveProposedEdit(param(req, "id"), req.body?.accept === true)));
@@ -183,7 +185,7 @@ projectApi.post(
   h((req) => {
     const { from, to } = req.body ?? {};
     if (!isDate(from) || !isDate(to) || from > to) throw bad("Choose a valid date range");
-    return startJob("backfill", "global", (log) => runBackfill(from, to, req.body.rerun === true, log, agentOf(req)));
+    return startJob("backfill", "global", (log) => withAgent("backfill", () => runBackfill(from, to, req.body.rerun === true, log, agentOf(req))));
   }),
 );
 
@@ -220,7 +222,7 @@ projectApi.post(
     if (Date.parse(request.to) - Date.parse(request.from) > MAX_STORY_PERIOD_DAYS * 86_400_000) throw bad(`Choose a period of at most ${MAX_STORY_PERIOD_DAYS} days`);
     if (!request.commits.every((x) => /^[a-zA-Z0-9-]+:[0-9a-f]{7,40}$/i.test(x))) throw bad("Invalid commit hash");
     if (!request.description && !request.retellId && !request.commits.length && !request.notes.length && !request.materialIds.length) throw bad("Describe the post, or tick notes, commits or materials");
-    return startJob("storyDraft", "global", (log) => draftStory(request, log, agentOf(req)));
+    return startJob("storyDraft", "global", (log) => withAgent("story", () => draftStory(request, log, agentOf(req))));
   }),
 );
 projectApi.post("/suggestions/story-drafts/:id/accept", h((req) => acceptStoryDraft(param(req, "id"), Array.isArray(req.body?.absorb) ? req.body.absorb : [])));
@@ -292,9 +294,7 @@ projectApi.post(
 /** What the developer wants the posts to be about. */
 const focusOf = (req: Request) => (typeof req.body?.focus === "string" ? req.body.focus.trim().slice(0, 2000) : "");
 projectApi.get("/texts", h(async () => ({ own: await listOwnTexts(projectId()), examples: await listExampleSets(projectId()), research: await listResearch(projectId()) })));
-projectApi.post("/texts", h((req) => addOwnText(projectId(), String(req.body?.suggestionId ?? ""), req.body?.text)));
-projectApi.get("/texts/agents", h(() => textAgentsInfo()));
-projectApi.put("/texts/agents", h((req) => saveTextAgents(req.body)));
+projectApi.post("/texts", h((req) => addOwnText(projectId(), String(req.body?.suggestionId ?? ""), req.body?.text, req.body?.materialIds)));
 projectApi.get("/texts/voice", h(() => voiceOverview()));
 projectApi.post("/texts/voice/learn", h((req) => startJob("voice", "global", async (log) => learnVoice(req.body?.all === true, log, undefined, await agentFor("voice")))));
 projectApi.post("/texts/examples", h(async (req) => {
@@ -320,6 +320,7 @@ projectApi.delete("/texts/examples/:id", h((req) => deleteExampleSet(projectId()
 projectApi.put("/texts/:id", h((req) => editOwnText(projectId(), param(req, "id"), req.body ?? {})));
 projectApi.delete("/texts/:id", h((req) => deleteOwnText(projectId(), param(req, "id"))));
 projectApi.post("/texts/:id/translate", h((req) => startJob("translate", param(req, "id"), async (log) => translateOwnText(param(req, "id"), log, undefined, await agentFor("translate")))));
+projectApi.post("/texts/:id/pictures", h((req) => startJob("shotRequests", param(req, "id"), async (log) => proposeTextPictures(param(req, "id"), log, undefined, await agentFor("pictures")))));
 projectApi.post("/texts/:id/adapt", h((req) => startJob("adapt", param(req, "id"), async (log) => adaptOwnText(param(req, "id"), log, undefined, await agentFor("adapt")))));
 
 projectApi.post("/suggestions/set", h((req) => {
@@ -346,6 +347,7 @@ projectApi.post(
     const suggestionId = typeof req.query.suggestionId === "string" ? req.query.suggestionId : undefined;
     const postId = attachmentPost ?? shotPost;
     if (shot) await updateShotRequest(projectId(), shot.id, { materialIds: ids });
+    if (shot?.textId) await addTextMaterials(projectId(), shot.textId, ids);
     if (suggestionId) await updateSuggestions(projectId(), [suggestionId], (items) => void (items[0].materialIds = [...new Set([...items[0].materialIds, ...ids])]));
     if (postId) await updatePost(projectId(), postId, (e) => void (e.materialIds = [...new Set([...e.materialIds, ...ids])]));
     return created;
@@ -390,7 +392,7 @@ projectApi.delete(
 // ---------- shot requests ----------
 
 projectApi.get("/shot-requests", h(() => listShotRequests(projectId())));
-projectApi.post("/shot-requests", h((req) => addShotRequest(projectId(), req.body, typeof req.body?.postId === "string" ? req.body.postId : undefined)));
+projectApi.post("/shot-requests", h((req) => addShotRequest(projectId(), req.body, typeof req.body?.postId === "string" ? req.body.postId : undefined, typeof req.body?.textId === "string" ? req.body.textId : undefined)));
 projectApi.get("/shot-requests/:id/task", h(async (req) => ({ task: await shotTask(projectId(), param(req, "id")) })));
 projectApi.post("/shot-requests/:id/generate", h(async (req) => {
   const { id } = await getShotRequest(projectId(), param(req, "id"));
@@ -491,7 +493,7 @@ projectApi.put(
 const epJob = (kind: string, work: (req: Request, log: (l: string) => void) => Promise<unknown>, perSegment = false) => h(async (req) => {
   if ("format" in req.params) fmt(req);
   await loadPost(projectId(), param(req, "id"));
-  return startJob(kind, perSegment ? `${param(req, "id")}:${param(req, "seg")}` : param(req, "id"), (log) => work(req, log));
+  return startJob(kind, perSegment ? `${param(req, "id")}:${param(req, "seg")}` : param(req, "id"), (log) => withAgent("post", () => work(req, log)));
 });
 
 projectApi.get("/posts/:id/links/:format", h(async (req) => pageChecks(await loadPost(projectId(), param(req, "id")), fmt(req))));
@@ -578,7 +580,7 @@ projectApi.get("/posts/:id/upload/:format", h(async (req) => (await getUpload(pr
 projectApi.post("/posts/:id/publications", h((req) => createPublication(param(req, "id"), req.body)));
 projectApi.patch("/publications/:pubId", h((req) => updatePublication(param(req, "pubId"), req.body)));
 projectApi.delete("/publications/:pubId", h((req) => deletePublication(param(req, "pubId"))));
-projectApi.post("/publications/:pubId/write", h((req) => startJob("social", "project", (log) => writeSocialText(param(req, "pubId"), log, agentOf(req)))));
+projectApi.post("/publications/:pubId/write", h((req) => startJob("social", "project", (log) => withAgent("post", () => writeSocialText(param(req, "pubId"), log, agentOf(req))))));
 projectApi.post("/publications/:pubId/approve", h(async (req) => startPublishJob(await approvePublication(param(req, "pubId")))));
 projectApi.post("/publications/:pubId/withdraw", h((req) => withdrawPublication(param(req, "pubId"))));
 projectApi.post("/publications/:pubId/cancel", h((req) => cancelPublication(param(req, "pubId"))));
@@ -668,6 +670,9 @@ projectApi.put("/settings", h(async (req) => {
   if (importingSources(saved.settings.activitySources).some((s) => !before.includes(s.id))) await startJob("sessionImages", "project", (log) => importSessionImages(log));
   return saved;
 }));
+/** Who does each task, and the models to choose from. */
+app.get("/api/agents", h(() => agentsInfo()));
+app.put("/api/agents", h((req) => saveAgentChoices(req.body)));
 app.get("/api/settings", h(() => {
   const { apiKey } = globalConfig().elevenlabs;
   return { ...globalConfig(), elevenlabs: { apiKeySet: !!apiKey, apiKeyFromEnv: !!process.env.ELEVENLABS_API_KEY } };

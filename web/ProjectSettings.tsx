@@ -1,3 +1,4 @@
+import { ModelPrices, ModelSelect, reloadAgents } from "./AgentPicker";
 import { WORKING_LANGUAGE_LABEL, WORKING_LANGUAGES, type WorkingLanguage } from "../shared/languages";
 import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -283,7 +284,7 @@ export function GlobalSettingsPage() {
   const [cfg, setCfg] = useState<PublicGlobal | null>(null); const [key, setKey] = useState(""); const [msg, setMsg] = useState("");
   useEffect(() => { api<PublicGlobal>("/api/settings").then(setCfg, (e) => setMsg(e.message)); }, []);
   const edit = (fn: (c: PublicGlobal) => void) => setCfg((c) => { if (!c) return c; const n = structuredClone(c); fn(n); return n; });
-  const save = async (clearApiKey = false) => { if (!cfg) return; try { setCfg(await api<PublicGlobal>("/api/settings", "PUT", { ...cfg, elevenlabs: { apiKey: key, clearApiKey } })); setKey(""); setMsg("Saved."); } catch (e) { setMsg((e as Error).message); } };
+  const save = async (clearApiKey = false) => { if (!cfg) return; try { setCfg(await api<PublicGlobal>("/api/settings", "PUT", { ...cfg, elevenlabs: { apiKey: key, clearApiKey } })); void reloadAgents().catch(() => {}); setKey(""); setMsg("Saved."); } catch (e) { setMsg((e as Error).message); } };
   if (!cfg) return <p className="pad">{msg || "Loading…"}</p>;
   return (
     <SettingsPage
@@ -310,9 +311,11 @@ export function GlobalSettingsPage() {
         {(["claude", "codex"] as const).map((agent) => (
           <div className="row" key={agent}>
             <Text label={`${agent} executable`} value={cfg.agent[agent].executable} onChange={(v) => edit((c) => { c.agent[agent].executable = v; })} />
-            <Text label={`${agent} model (empty uses CLI default)`} value={cfg.agent[agent].model} onChange={(v) => edit((c) => { c.agent[agent].model = v || undefined; })} />
+            <label>{`${agent} model`}<ModelSelect agent={agent} value={cfg.agent[agent].model} onChange={(v) => edit((c) => { c.agent[agent].model = v; })} /></label>
           </div>
         ))}
+        <p className="muted small">Used by every task without a choice of its own. The calendar, the Texts page and each post have their own choice next to the buttons.</p>
+        <ModelPrices />
         <label>Codex launcher arguments<ListInput value={cfg.agent.codex.args} onChange={(v) => edit((c) => { c.agent.codex.args = v; })} /></label>
         <div className="row"><Text label="Timeout (minutes)" type="number" value={cfg.agent.timeoutMinutes} onChange={(v) => edit((c) => { c.agent.timeoutMinutes = Number(v); })} /></div>
         <label className="check"><input type="checkbox" checked={cfg.agent.scriptReview} onChange={(e) => edit((c) => { c.agent.scriptReview = e.target.checked; })} />Read-through pass after writing scripts</label>

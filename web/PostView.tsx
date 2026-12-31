@@ -14,6 +14,7 @@ import { VideoPlayer } from "./VideoPlayer";
 import { api, apiUrl, projectHref, mediaUrl, useJob } from "./api";
 import { largeImage, MaterialAttach, MaterialThumb } from "./Materials";
 import { sessionPeriod } from "./SessionImages";
+import { AgentPicker } from "./AgentPicker";
 import { SuggestionCard } from "./Calendar";
 import { SegTabs } from "@/components/seg-tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -53,7 +54,6 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
   const [ep, setEp] = useState<Post | null>(null);
   const [step, setStep] = useState<Step>("Questions");
   const [format, setFormat] = useState<Format>("portrait");
-  const [agent, setAgent] = useState<"claude" | "codex">("claude");
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
@@ -78,7 +78,6 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
       const stage = outputStage(e, first);
       setStep(stage === "questions" ? (e.social ? "Social" : "Questions") : stage === "script" || stage === "capture" ? "Script & shots" : stage === "preview" ? "Preview" : stage === "narrated" ? "Narration" : "Final");
     }, (e) => setErr(e.message));
-    api<{ agent: { default: "claude" | "codex" } }>("/api/settings").then((s) => setAgent(s.agent.default));
   }, [load]);
 
   if (!ep) return <p className="pad">{err || "Loading…"}</p>;
@@ -95,7 +94,7 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
   const run = async (url: string, body?: object) => {
     setErr("");
     try {
-      await jobs.start(url, { agent, ...body });
+      await jobs.start(url, body);
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -111,10 +110,7 @@ export function PostView({ id, materials, suggestions, onChange }: { id: string;
         </label>
         <label className="check"><input type="checkbox" checked={ep.outputs.includes("portrait")} onChange={(e) => save({ outputs: e.target.checked ? [...new Set([...ep.outputs, "portrait" as Format])] : ep.outputs.filter((f) => f !== "portrait") })} /> Short 9:16</label>
         <label className="check"><input type="checkbox" checked={ep.outputs.includes("landscape")} onChange={(e) => save({ outputs: e.target.checked ? [...new Set([...ep.outputs, "landscape" as Format])] : ep.outputs.filter((f) => f !== "landscape") })} /> Video 16:9</label>
-        <select value={agent} onChange={(e) => setAgent(e.target.value as "claude" | "codex")} title="Agent CLI">
-          <option value="claude">Claude</option>
-          <option value="codex">Codex</option>
-        </select>
+        <AgentPicker task="post" />
         <Button
           variant="ghost"
           size="sm"

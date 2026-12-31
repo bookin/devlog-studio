@@ -28,6 +28,8 @@ export interface ShotRequest extends ShotFields {
   id: string;
   createdAt: string;
   postId?: string;
+  /** The post of the developer's own, on the Texts page, that the picture is for. */
+  textId?: string;
   status: ShotStatus;
   materialIds: string[];
   /** What the one who captured it says: how it was made, or why it couldn't be. */

@@ -1,5 +1,6 @@
 import type { IntakeSchedule, IntakeState } from "../shared/projects.js";
 import { inContext, projectId } from "./context.js";
+import { withAgent } from "./agents.js";
 import { syncActivity } from "./ingress/sync.js";
 import { CancelledError, getJob, startJob, throwIfCancelled } from "./jobs.js";
 import { runProposals, runSessionReview } from "./pipeline.js";
@@ -63,8 +64,8 @@ export async function runIntake(schedule: IntakeSchedule, log: (line: string) =>
     const result = await syncActivity({ from }, log);
     if (result.errors.length) throw new Error(result.errors.join("; "));
   });
-  if (schedule.propose) await step("Propose changes since last check", () => runProposals(log));
-  if (schedule.review) await step("Review with sessions", () => { const weeks = reviewWeeks(now); return runSessionReview(weeks.from, weeks.to, false, log); });
+  if (schedule.propose) await step("Propose changes since last check", () => withAgent("discover", () => runProposals(log)));
+  if (schedule.review) await step("Review with sessions", () => { const weeks = reviewWeeks(now); return withAgent("review", () => runSessionReview(weeks.from, weeks.to, false, log)); });
   if (errors.length) throw new Error(errors.join(" "));
 }
 

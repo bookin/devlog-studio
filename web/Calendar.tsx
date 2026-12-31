@@ -11,6 +11,7 @@ import { JOB_FINISHED } from "./JobDock";
 import { CommitList } from "./CommitLinks";
 import { StoryFlow, storyRequestAround } from "./StoryDraft";
 import { TopicLinks, TopicMarks, useTopicFilter, VIDEO_LABEL, writePostAbout } from "./TopicSets";
+import { AgentPicker, ModelPrices } from "./AgentPicker";
 import { SegTabs } from "@/components/seg-tabs";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Format, Material, StoryRequest, Suggestion, SuggestionStatus, VideoFit } from "../shared/types";
@@ -429,7 +430,6 @@ function TriageList({ state, shows, selected, toggle, setSelected, onPatch, relo
 }
 
 function ProgressPanel({ state, reload, act }: { state: AppState; reload: () => void; act: (fn: () => Promise<unknown>) => Promise<void> }) {
-  const [agent, setAgent] = useState(state.settings.agent);
   const [info, setInfo] = useState<{ firstCommit: string; processedWeeks: string[]; lastCheck?: string } | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -495,11 +495,8 @@ function ProgressPanel({ state, reload, act }: { state: AppState; reload: () => 
           <strong>Check for progress</strong>
           <div className="muted small">Last check: {lastCheck}. The agent reads the work since then and proposes topics from it: commits, uncommitted content files, notes and materials.{feeds?.feeds ? ` It also proposes topics from each feed entry of the last seven days that has none yet, with one agent call per entry. ${feeds.waiting} entr${feeds.waiting === 1 ? "y is" : "ies are"} waiting.` : ""}</div>
         </div>
-        <select value={agent} onChange={(e) => setAgent(e.target.value as "claude" | "codex")}>
-          <option value="claude">Claude</option>
-          <option value="codex">Codex</option>
-        </select>
-        <Button disabled={busy} onClick={() => act(() => job.start("/api/discover", { agent }))}>
+        <AgentPicker task="discover" />
+        <Button disabled={busy} onClick={() => act(() => job.start("/api/discover"))}>
           Propose changes since last check
         </Button>
       </div>
@@ -514,7 +511,8 @@ function ProgressPanel({ state, reload, act }: { state: AppState; reload: () => 
         <span>to</span>
         <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         <label className="check"><input type="checkbox" checked={rerun} onChange={(e) => setRerun(e.target.checked)} /> re-run processed weeks</label>
-        <Button variant="outline" disabled={busy || !from || !to} onClick={() => act(() => job.start("/api/backfill", { from, to, rerun, agent }))}>Backfill</Button>
+        <AgentPicker task="backfill" />
+        <Button variant="outline" disabled={busy || !from || !to} onClick={() => act(() => job.start("/api/backfill", { from, to, rerun }))}>Backfill</Button>
       </div>
       <div className="row">
         <div className="grow">
@@ -527,8 +525,10 @@ function ProgressPanel({ state, reload, act }: { state: AppState; reload: () => 
         <span>to</span>
         <input type="date" value={reviewTo} onChange={(e) => setReviewTo(e.target.value)} />
         <label className="check"><input type="checkbox" checked={reviewAgain} onChange={(e) => setReviewAgain(e.target.checked)} /> review weeks again</label>
-        <Button variant="outline" disabled={busy || !reviewFrom || !reviewTo} onClick={() => act(() => job.start("/api/session-review", { from: reviewFrom, to: reviewTo, rerun: reviewAgain, agent }))}>Review</Button>
+        <AgentPicker task="review" />
+        <Button variant="outline" disabled={busy || !reviewFrom || !reviewTo} onClick={() => act(() => job.start("/api/session-review", { from: reviewFrom, to: reviewTo, rerun: reviewAgain }))}>Review</Button>
       </div>
+      <ModelPrices />
     </div>
   );
 }

@@ -1,54 +1,23 @@
 import { projectId } from "./context.js";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { getProject } from "./projects.js";
-import { config, type AgentKind } from "./config.js";
-import { ADAPT_SCHEMA, EXAMPLES_SCHEMA, IDEAS_SCHEMA, RESEARCH_SCHEMA, runAgent, SAMPLES_SCHEMA, SOCIAL_TEXT_SCHEMA, VOICE_SCHEMA } from "./agent.js";
-import { adaptPrompt, examplesPrompt, ideasPrompt, researchPrompt, samplesPrompt, translatePrompt, voiceBlock, voicePrompt } from "./prompts.js";
+import { madeBy } from "./agents.js";
+import type { AgentKind } from "./config.js";
+import { ADAPT_SCHEMA, EXAMPLES_SCHEMA, IDEAS_SCHEMA, RESEARCH_SCHEMA, runAgent, SAMPLES_SCHEMA, SOCIAL_PICTURES_SCHEMA, SOCIAL_TEXT_SCHEMA, VOICE_SCHEMA } from "./agent.js";
+import { adaptPrompt, examplesPrompt, ideasPrompt, researchPrompt, samplesPrompt, textPicturesPrompt, translatePrompt, voiceBlock, voicePrompt } from "./prompts.js";
 import { readSessionTalk, type TalkLine } from "./ingress/sessions.js";
 import { fetchPosts } from "./ingress/posts.js";
 import { logCost, sessionFacts, sessionsBehind, shortenTexts, writeEvidence, type WriteAgent } from "./pipeline.js";
 import { query, tx } from "./db.js";
-import { getSuggestions, getTopics, newId, notFound, projectWrite } from "./store.js";
+import { addProposedShots, listShotRequests } from "./shots.js";
+import { getSuggestions, getTopics, listMaterials, newId, notFound, projectWrite } from "./store.js";
 import { activityContext } from "./ingress/sync.js";
 import { normalizeSocial } from "../shared/social.js";
 import type { Suggestion } from "../shared/types.js";
-import { adaptedSet, awaitsLearning, languageOf, normalizeTextAgents, pastedPosts, platformsToFit, type Example, type ExampleSet, type ExampleShape, type MadeBy, type OwnText, type TextAgents, type TextAgentsInfo, type TextTask, TEXT_TASKS, type PostIdea, type TopicResearch, translationTarget, type Voice, type VoiceSample } from "../shared/writing.js";
+import { adaptedSet, awaitsLearning, languageOf, pastedPosts, platformsToFit, type Example, type ExampleSet, type ExampleShape, type OwnText, type PostIdea, type TopicResearch, translationTarget, type Voice, type VoiceSample } from "../shared/writing.js";
 
 type Log = (line: string) => void;
 const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
 const words = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-
-// ---------- who does what ----------
-
-const AGENTS = "textAgents";
-const readTextAgents = async () => normalizeTextAgents((await query<{ value: TextAgents }>("SELECT value FROM settings WHERE key = $1", [AGENTS]))[0]?.value);
-const madeBy = (agent: AgentKind, model?: string): MadeBy => ({ agent, ...(model ? { model } : {}) });
-const resolve = ({ agent, model }: TextAgents[TextTask]): MadeBy => { const by = agent ?? config().agent.default; return madeBy(by, model ?? config().agent[by].model); };
-
-/** The models the installed Codex CLI lists. Claude's CLI has no list, but it takes these names for the latest of each. */
-function knownModels(home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex")): TextAgentsInfo["models"] {
-  let codex: string[] = [];
-  try {
-    const { models } = JSON.parse(fs.readFileSync(path.join(home, "models_cache.json"), "utf8")) as { models: Array<{ slug: string; visibility?: string }> };
-    codex = models.filter((m) => m.visibility === "list").map((m) => m.slug);
-  } catch { /* Codex isn't installed, or keeps no list */ }
-  return { claude: ["fable", "opus", "sonnet", "haiku"], codex };
-}
-export async function textAgentsInfo(): Promise<TextAgentsInfo> {
-  const tasks = await readTextAgents();
-  return { tasks, resolved: Object.fromEntries(TEXT_TASKS.map((t) => [t, resolve(tasks[t])])) as TextAgentsInfo["resolved"], defaultBy: resolve({}), models: knownModels() };
-}
-export async function saveTextAgents(input: unknown) {
-  await query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [AGENTS, normalizeTextAgents(input)]);
-  return textAgentsInfo();
-}
-/** Runs a task's prompts with the agent and model chosen for it. */
-export async function agentFor(task: TextTask, run: WriteAgent = runAgent): Promise<WriteAgent> {
-  const by = resolve((await readTextAgents())[task]);
-  return (opts) => run({ ...opts, ...by });
-}
 
 // ---------- the developer's texts ----------
 
@@ -56,12 +25,15 @@ const rows = async <T>(table: "own_texts" | "example_sets", pid: string) => (awa
 export const listOwnTexts = (pid: string) => rows<OwnText>("own_texts", pid);
 export const listExampleSets = (pid: string) => rows<ExampleSet>("example_sets", pid);
 
-export async function addOwnText(pid: string, suggestionId: string, input: unknown): Promise<OwnText> {
+/** The given materials that exist, each once, in the given order. */
+const knownMaterials = async (pid: string, ids: unknown[]) => { const known = new Set((await listMaterials(pid)).map((m) => m.id)); return [...new Set(ids)].filter((id): id is string => known.has(id as string)); };
+
+export async function addOwnText(pid: string, suggestionId: string, input: unknown, media?: unknown): Promise<OwnText> {
   const text = words(input);
   if (!text) throw bad("The text is empty");
   await getSuggestions(pid, [suggestionId]);
   const now = new Date().toISOString();
-  const own: OwnText = { id: newId("text"), createdAt: now, updatedAt: now, suggestionId, text };
+  const own: OwnText = { id: newId("text"), createdAt: now, updatedAt: now, suggestionId, text, ...(Array.isArray(media) && media.length ? { materialIds: await knownMaterials(pid, media) } : {}) };
   await projectWrite(pid, (c) => c.query("INSERT INTO own_texts (id, project_id, created_at, data) VALUES ($1, $2, $3, $4)", [own.id, pid, now, own]));
   return own;
 }
@@ -75,7 +47,8 @@ async function changeOwnText(pid: string, id: string, fn: (t: OwnText) => void):
   });
 }
 /** Saves the developer's edits: of the text itself, or of its versions for the platforms. */
-export function editOwnText(pid: string, id: string, body: { text?: unknown; set?: unknown }): Promise<OwnText> {
+export async function editOwnText(pid: string, id: string, body: { text?: unknown; set?: unknown; materialIds?: unknown }): Promise<OwnText> {
+  const materialIds = Array.isArray(body.materialIds) ? await knownMaterials(pid, body.materialIds) : undefined;
   return changeOwnText(pid, id, (own) => {
     if (body.text !== undefined) {
       const text = words(body.text);
@@ -83,6 +56,7 @@ export function editOwnText(pid: string, id: string, body: { text?: unknown; set
       own.text = text;
       own.updatedAt = new Date().toISOString();
     }
+    if (materialIds) own.materialIds = materialIds;
     if (body.set !== undefined) {
       if (!own.adapted) throw bad("Fit the text to the platforms first");
       own.adapted.set = normalizeSocial({ ru: body.set }).ru;
@@ -92,7 +66,28 @@ export function editOwnText(pid: string, id: string, body: { text?: unknown; set
 async function drop(table: "own_texts" | "example_sets", pid: string, id: string) {
   await projectWrite(pid, async (c) => { if (!(await c.query(`DELETE FROM ${table} WHERE id = $1 AND project_id = $2`, [id, pid])).rowCount) throw notFound("Text"); });
 }
-export const deleteOwnText = (pid: string, id: string) => drop("own_texts", pid, id);
+/** Deletes a post. Its translation stays as a post of its own and keeps the pictures. */
+export async function deleteOwnText(pid: string, id: string) {
+  const all = await listOwnTexts(pid);
+  const media = all.find((t) => t.id === id)?.materialIds, translation = all.find((t) => t.translation?.of === id);
+  if (media?.length && translation) await changeOwnText(pid, translation.id, (t) => { t.materialIds = media; });
+  await drop("own_texts", pid, id);
+}
+
+/** Has the agent propose pictures for one post, going by its text. They become open requests. */
+export async function proposeTextPictures(id: string, log: Log, agent?: AgentKind, write: WriteAgent = runAgent) {
+  const pid = projectId();
+  const own = (await listOwnTexts(pid)).find((t) => t.id === id);
+  if (!own) throw notFound("Text");
+  const topics = await getTopics(pid, [own.suggestionId]);
+  const ids = new Set([...(own.materialIds ?? []), ...topics.flatMap((t) => t.materialIds)]);
+  const have = (await listMaterials(pid)).filter((m) => ids.has(m.id)).map((m) => `${m.kind}: ${m.title} (${m.date})`);
+  const requested = (await listShotRequests(pid)).filter((r) => r.textId === id).map((r) => r.title);
+  const { output, costUsd } = await write<{ requests: unknown[] }>({ prompt: textPicturesPrompt(own.text, topics, have, requested, (await researchOn(pid, own.suggestionId))?.facts.keepOut), schema: SOCIAL_PICTURES_SCHEMA, agent, log });
+  logCost(log, costUsd);
+  // Only a carousel plan numbers its pictures.
+  if (!(await addProposedShots(id, output.requests.map((r) => ({ ...(r as object), slide: 0 })), log, "social", true))) log("No new shots needed.");
+}
 export const deleteExampleSet = (pid: string, id: string) => drop("example_sets", pid, id);
 
 // ---------- research ----------

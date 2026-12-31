@@ -124,12 +124,17 @@ test("project migrations, ownership and deletion recovery", { skip: !process.env
         assert.deepEqual(translated.map((x) => [x.text, x.translation!.of, x.suggestionId]), [["Ура, всего один клик.", first.id, topic.id]], "translating again replaces the translation");
         await assert.rejects(w.translateOwnText(translated[0].id, quiet, undefined, agent({ text: "x" })), /translation already/);
 
-        const saved = await w.saveTextAgents({ research: { agent: "codex", model: "model-x" } });
+        const agents = await import("../server/agents.js");
+        await agents.saveAgentChoices({ backfill: { agent: "codex", model: "model-b" } });
+        const saved = await agents.saveAgentChoices({ research: { agent: "codex", model: "model-x" } });
         assert.deepEqual(saved.resolved.research, { agent: "codex", model: "model-x" });
+        assert.deepEqual(saved.resolved.backfill, { agent: "codex", model: "model-b" }, "saving one task keeps the others");
+        const { currentContext } = await import("../server/context.js");
+        assert.deepEqual(await agents.withAgent("backfill", async () => currentContext()), { projectId: one.id, by: { agent: "codex", model: "model-b" } }, "a task's runs know its agent and stay in the project");
         assert.deepEqual(saved.resolved.examples, saved.defaultBy, "a task without a choice follows the global settings");
         const used: Array<{ agent?: string; model?: string }> = [];
         const spy = (async (opts: { agent?: string; model?: string }) => { used.push({ agent: opts.agent, model: opts.model }); return { output: { facts, ideas }, agent: opts.agent, model: opts.model }; }) as never;
-        await w.researchTopic(topic.id, quiet, undefined, await w.agentFor("research", spy), noTalk);
+        await w.researchTopic(topic.id, quiet, undefined, await agents.agentFor("research", spy), noTalk);
         assert.deepEqual(used, [{ agent: "codex", model: "model-x" }]);
         assert.deepEqual((await w.listResearch(one.id))[0].by, { agent: "codex", model: "model-x" }, "the result says who made it");
 

@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { CaptureTarget } from "../shared/projects.js";
 
-export interface RequestContext { projectId?: string; sourceId?: string; targetId?: string; connectionId?: string; captureConfig?: CaptureTarget["config"] }
+import type { MadeBy } from "../shared/agents.js";
+
+export interface RequestContext { /** The agent and model chosen for the task that runs. */ by?: MadeBy; projectId?: string; sourceId?: string; targetId?: string; connectionId?: string; captureConfig?: CaptureTarget["config"] }
 const context = new AsyncLocalStorage<RequestContext>();
 export const currentContext = () => context.getStore() ?? {};
 export function projectId(): string {

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { currentContext } from "./context.js";
 import { config, CACHE_DIR, type AgentKind } from "./config.js";
 import { CancelledError, currentJobSignal } from "./jobs.js";
 
@@ -40,8 +41,9 @@ interface AgentOptions {
 export const AGENT_RUN_MARKER = "[devlog-studio agent run]";
 
 export async function runAgent<T>(opts: AgentOptions): Promise<AgentRun<T>> {
-  const agent = opts.agent ?? config().agent.default;
-  const marked = { ...opts, prompt: `${AGENT_RUN_MARKER}\n${opts.prompt}` };
+  const { by } = currentContext();
+  const agent = opts.agent ?? by?.agent ?? config().agent.default;
+  const marked = { ...opts, model: opts.model ?? (by?.agent === agent ? by.model : undefined), prompt: `${AGENT_RUN_MARKER}\n${opts.prompt}` };
   return agent === "codex" ? runCodex<T>(marked) : runClaude<T>(marked);
 }
 
